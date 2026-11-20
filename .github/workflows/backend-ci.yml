@@ -62,6 +62,9 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Frontend typecheck and critical vitest
         run: make test-frontend
+      - name: Check fork promotion removal
+        working-directory: frontend
+        run: pnpm run check:promotions
 
   golangci-lint:
     runs-on: ubuntu-latest
