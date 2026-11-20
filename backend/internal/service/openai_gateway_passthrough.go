@@ -740,7 +740,7 @@ func stripOpenAILegacyResponsesBeta(headers http.Header) {
 }
 
 func shouldFailoverOpenAIPassthroughResponse(account *Account, statusCode int, responseBody []byte) bool {
-	if hit, _, _ := detectOpenAICyberPolicy(responseBody); hit {
+	if isOpenAIRequestPolicyError(responseBody) {
 		return false
 	}
 	if isOpenAIContextWindowError("", responseBody) {
@@ -1588,7 +1588,7 @@ func ApplyOpenAIStreamFailedFrameRule(c *gin.Context, failoverErr *UpstreamFailo
 }
 
 func openAIStreamFailedEventShouldFailover(payload []byte, message string) bool {
-	if hit, _, _ := detectOpenAICyberPolicy(payload); hit {
+	if isOpenAIRequestPolicyError(payload) {
 		return false
 	}
 	if isOpenAIContextWindowError(message, payload) {
@@ -1640,7 +1640,7 @@ func openAIStreamFailedEventShouldFailover(payload []byte, message string) bool 
 }
 
 func openAIStreamErrorEventShouldFailover(payload []byte, message string) bool {
-	if hit, _, _ := detectOpenAICyberPolicy(payload); hit {
+	if isOpenAIRequestPolicyError(payload) {
 		return false
 	}
 	if isOpenAIContextWindowError(message, payload) {
@@ -1674,6 +1674,9 @@ func (s *OpenAIGatewayService) handleOpenAIStreamTerminalAccountSideEffects(
 	headers http.Header,
 	canonicalModel ...string,
 ) (int, bool) {
+	if isOpenAIRequestPolicyError(payload) {
+		return http.StatusBadRequest, false
+	}
 	statusCode := openAIStreamFailureStatus(payload, message)
 	if statusCode == http.StatusServiceUnavailable && (account == nil || account.Platform != PlatformOpenAI) {
 		return statusCode, false

@@ -24,8 +24,8 @@ func TestShouldAutoInjectPromptCacheKeyForCompat(t *testing.T) {
 	require.True(t, shouldAutoInjectPromptCacheKeyForCompat("gpt-5.3-codex"))
 	require.True(t, shouldAutoInjectPromptCacheKeyForCompat("gpt-5.3-codex-spark"))
 	require.True(t, shouldAutoInjectPromptCacheKeyForCompat("gpt-6-astra"))
-	require.False(t, shouldAutoInjectPromptCacheKeyForCompat("gpt-6-sol"))
-	require.False(t, shouldAutoInjectPromptCacheKeyForCompat("gpt-6-luna"))
+	require.True(t, shouldAutoInjectPromptCacheKeyForCompat("gpt-6-sol"))
+	require.True(t, shouldAutoInjectPromptCacheKeyForCompat("gpt-6-luna"))
 	require.False(t, shouldAutoInjectPromptCacheKeyForCompat("gpt-4o"))
 }
 
@@ -169,10 +169,11 @@ func TestDeriveAnthropicCompatPromptCacheKey_UsesCacheControlAnchors(t *testing.
 }
 
 func TestGPT6SolLunaCompatCacheIdentity(t *testing.T) {
-	for _, model := range []string{"gpt-6-sol", "openai/gpt-6-luna", "gpt-6-sol-max"} {
-		require.False(t, shouldAutoInjectPromptCacheKeyForCompat(model), "model support must not expand prompt/cache injection: %s", model)
+	for _, model := range []string{"gpt-6-sol", "openai/gpt-6-luna"} {
+		require.True(t, shouldAutoInjectPromptCacheKeyForCompat(model), "published models support compatibility cache identity: %s", model)
+		require.False(t, useLegacyOpenAICompatReplayPolicy(model), "cache identity must not add instructions or trim history: %s", model)
 	}
-	for _, model := range []string{"gpt-6.1-sol-preview", "gpt-6.1-solitude", "gpt-6-sol-preview", "gpt-6-solitude", "gpt-6-luna-preview"} {
+	for _, model := range []string{"gpt-6-sol-max", "gpt-6.1-sol-preview", "gpt-6.1-solitude", "gpt-6-sol-preview", "gpt-6-solitude", "gpt-6-luna-preview"} {
 		require.False(t, shouldAutoInjectPromptCacheKeyForCompat(model), model)
 	}
 }

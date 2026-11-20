@@ -57,3 +57,26 @@ func configuredGPT6StandardModelDescriptor(modelID string) (configuredCodexModel
 	descriptor, ok := gpt6SolLunaCodexModels[canonicalizeOpenAIModelAliasSpelling(modelID)]
 	return descriptor, ok
 }
+
+// Keep the historical instruction/descriptor snapshots intact while matching
+// rust-v0.171.0's picker order. This is only an offline default: live priority
+// and explicit client model selections remain authoritative.
+func withCurrentCodexGPT6Priority(descriptor configuredCodexModelDescriptor) configuredCodexModelDescriptor {
+	switch canonicalizeOpenAIModelAliasSpelling(descriptor.Slug) {
+	case openai.GPT62SolModelID:
+		descriptor.Priority = 1
+	case openai.GPT62AstraModelID:
+		descriptor.Priority = 2
+	case openai.GPT61TerraModelID:
+		descriptor.Priority = 3
+	case openai.GPT61SolModelID:
+		descriptor.Priority = 4
+	case openai.GPT6AstraModelID:
+		descriptor.Priority = 5
+	case openai.GPT6SolModelID:
+		descriptor.Priority = 6
+	case openai.GPT6LunaModelID:
+		descriptor.Priority = 7
+	}
+	return descriptor
+}

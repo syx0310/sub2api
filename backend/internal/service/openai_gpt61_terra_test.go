@@ -317,7 +317,9 @@ func TestGPT61TerraCodexCapabilitiesFollowRoute(t *testing.T) {
 }
 
 func TestGPT61TerraCompatPromptCacheKey(t *testing.T) {
-	for _, model := range []string{"gpt-6.1-terra", "openai/GPT-6.1-Terra-max", "gpt-6.1-terra-none"} {
+	require.True(t, shouldAutoInjectPromptCacheKeyForCompat("gpt-6.1-terra"))
+	require.False(t, useLegacyOpenAICompatReplayPolicy("gpt-6.1-terra"))
+	for _, model := range []string{"openai/GPT-6.1-Terra-max", "gpt-6.1-terra-none"} {
 		require.False(t, shouldAutoInjectPromptCacheKeyForCompat(model), model)
 	}
 	require.False(t, shouldAutoInjectPromptCacheKeyForCompat("gpt-6.1-terra-preview"))

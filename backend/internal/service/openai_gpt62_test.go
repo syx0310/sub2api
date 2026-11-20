@@ -106,11 +106,12 @@ func TestGPT62ForcedTierAccountCapabilities(t *testing.T) {
 			typ, base, tiers string
 			want             string
 		}{
-			{AccountTypeOAuth, "https://chatgpt.com", "", ""},
+			{AccountTypeOAuth, "https://chatgpt.com", "", "ultrafast"},
 			{AccountTypeOAuth, "https://chatgpt.com", `[{"id":"ultrafast","name":"Ultrafast"}]`, "ultrafast"},
 			{AccountTypeAPIKey, "https://api.openai.com/v1", "", "ultrafast"},
 			{AccountTypeAPIKey, "https://us.api.openai.com/v1", "", "ultrafast"},
 			{AccountTypeAPIKey, "https://eu.api.openai.com/v1", "", ""},
+			{AccountTypeAPIKey, "https://eu.api.openai.com/v1", `[{"id":"ultrafast","name":"Ultrafast"}]`, ""},
 			{AccountTypeAPIKey, "https://api.openai.com/v1", `[]`, ""},
 			{AccountTypeAPIKey, "https://api.openai.com/v1", `null`, ""},
 			{AccountTypeAPIKey, "https://third.example/v1", "", ""},

@@ -519,12 +519,12 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 	modelID = strings.TrimSpace(modelID)
 	if descriptor, ok := configuredGPT6StandardModelDescriptor(modelID); ok {
 		descriptor.Slug = modelID
-		return descriptor
+		return withCurrentCodexGPT6Priority(descriptor)
 	}
 	if isOpenAIGPT6AstraModel(modelID) {
 		descriptor := configuredGPT6AstraModelDescriptor()
 		descriptor.Slug = modelID
-		return descriptor
+		return withCurrentCodexGPT6Priority(descriptor)
 	}
 	noReasoningLevel := "none"
 	descriptor := configuredCodexModelDescriptor{
@@ -2532,6 +2532,18 @@ func completeAPIKeyCodexModelsManifestMetadata(body []byte, completeAll bool, ac
 		if !completeDescriptor && !forceOfficialImage && !forceSparkText {
 			continue
 		}
+		// These two ModelInfo fields are non-nullable in Codex. An explicit
+		// null is a lack of capabilities, not permission to add image support.
+		modelChanged := false
+		for key, empty := range map[string]json.RawMessage{
+			"input_modalities":               json.RawMessage("[]"),
+			"supports_image_detail_original": json.RawMessage("false"),
+		} {
+			if bytes.Equal(bytes.TrimSpace(model[key]), []byte("null")) {
+				model[key] = empty
+				modelChanged = true
+			}
+		}
 
 		descriptor := newConfiguredCodexModelDescriptor(capabilityModel)
 		descriptor.Slug = slug
@@ -2557,7 +2569,7 @@ func completeAPIKeyCodexModelsManifestMetadata(body []byte, completeAll bool, ac
 		}
 
 		capabilities := accountCodexToolCapabilities(account, capabilityModel)
-		modelChanged := applyCodexToolCapabilities(model, capabilities, false)
+		modelChanged = applyCodexToolCapabilities(model, capabilities, false) || modelChanged
 		if completeDescriptor {
 			merged, err := mergeMissingCodexModelFields(model, defaults)
 			if err != nil {
@@ -2570,12 +2582,12 @@ func completeAPIKeyCodexModelsManifestMetadata(body []byte, completeAll bool, ac
 			if err != nil {
 				return nil, fmt.Errorf("encode input modalities for model %q: %w", slug, err)
 			}
-			if !bytes.Equal(bytes.TrimSpace(model["input_modalities"]), modalities) {
+			if _, declared := model["input_modalities"]; !declared {
 				model["input_modalities"] = modalities
 				modelChanged = true
 			}
 			imageDetailOriginal := json.RawMessage("true")
-			if !bytes.Equal(bytes.TrimSpace(model["supports_image_detail_original"]), imageDetailOriginal) {
+			if _, declared := model["supports_image_detail_original"]; !declared {
 				model["supports_image_detail_original"] = imageDetailOriginal
 				modelChanged = true
 			}
@@ -2613,7 +2625,7 @@ func mergeMissingCodexModelFields(current, defaults map[string]json.RawMessage) 
 	changed := false
 	for key, defaultValue := range defaults {
 		currentValue, exists := current[key]
-		if exists && (stringSliceContains(codexToolCapabilityFields, key) || key == "available_access_programs" || key == "default_service_tier") {
+		if exists && (stringSliceContains(codexToolCapabilityFields, key) || key == "available_access_programs" || key == "default_service_tier" || key == "input_modalities" || key == "supports_image_detail_original") {
 			continue
 		}
 		if !exists || (bytes.Equal(bytes.TrimSpace(currentValue), []byte("null")) &&

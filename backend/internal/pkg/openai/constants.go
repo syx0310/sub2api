@@ -116,7 +116,7 @@ var CodexGPT61SolMetadata []byte
 //go:embed codex_gpt61_terra.json
 var CodexGPT61TerraMetadata []byte
 
-// GPT-6.2 descriptors from openai/codex rust-v0.169.1 (c376cf7396),
+// GPT-6.2 descriptors verified against openai/codex rust-v0.171.0 (ccf9be8cc4),
 // codex-rs/models-manager/models.json. Catalog metadata, never request prompts.
 //
 //go:embed codex_gpt62_sol.json

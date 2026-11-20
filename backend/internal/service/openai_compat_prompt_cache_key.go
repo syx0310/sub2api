@@ -13,8 +13,23 @@ const compatPromptCacheKeyPrefix = "compat_cc_"
 
 func shouldAutoInjectPromptCacheKeyForCompat(model string) bool {
 	trimmed := strings.TrimSpace(strings.ToLower(model))
+	if strings.HasPrefix(canonicalizeOpenAIModelAliasSpelling(trimmed), "gpt-6") {
+		// Only converted Chat/Messages requests use this fallback. Never infer
+		// a future GPT-6 model from the legacy Codex substring fallback below.
+		return isOpenAIGPT6Model(normalizeKnownOpenAICodexModel(trimmed))
+	}
+	return useLegacyOpenAICompatReplayPolicy(model)
+}
+
+// Cache identity does not authorize adding instructions or trimming history.
+// Preserve the existing policy scope when a new model gets cache-key support.
+func useLegacyOpenAICompatReplayPolicy(model string) bool {
+	trimmed := strings.TrimSpace(strings.ToLower(model))
 	if isOpenAIGPT6AstraModel(trimmed) {
 		return true
+	}
+	if strings.HasPrefix(canonicalizeOpenAIModelAliasSpelling(trimmed), "gpt-6") {
+		return false
 	}
 	// 仅对 Responses 兼容路径支持的 GPT-5 族开启自动注入，避免 normalizeCodexModel
 	// 的默认兜底把任意模型（如 gpt-4o、claude-*）误判为 gpt-5.4。
