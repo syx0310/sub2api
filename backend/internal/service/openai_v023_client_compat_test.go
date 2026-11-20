@@ -98,15 +98,20 @@ func TestGPT62ChannelUltrafastOverrideKeepsFrozenPricing(t *testing.T) {
 }
 
 func TestGPT62CacheIdentityDoesNotEnableLegacyPromptOrReplayPolicy(t *testing.T) {
+	apiKeyAccount := &Account{Type: AccountTypeAPIKey}
 	for _, model := range []string{"gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "openai/gpt-6.2-sol-max"} {
 		require.True(t, shouldAutoInjectPromptCacheKeyForCompat(model), model)
 		require.False(t, useLegacyOpenAICompatReplayPolicy(model), model)
+		require.False(t, openAICompatContinuationEnabled(apiKeyAccount, model), model)
 	}
 	for _, model := range []string{"gpt-6.2-terra", "gpt-6.2-astra-pro", "gpt-6.2-sol-codex", "gpt-6.2-sol-2026-11-17"} {
 		require.False(t, shouldAutoInjectPromptCacheKeyForCompat(model), model)
+		require.False(t, openAICompatContinuationEnabled(apiKeyAccount, model), model)
 	}
 	for _, model := range []string{"gpt-5.4", "gpt-6-astra"} {
 		require.True(t, useLegacyOpenAICompatReplayPolicy(model), model)
+		require.True(t, openAICompatContinuationEnabled(apiKeyAccount, model), model)
+		require.False(t, openAICompatContinuationEnabled(&Account{Type: AccountTypeOAuth}, model), model)
 	}
 }
 
@@ -179,7 +184,29 @@ func TestGPT62CompatMessagesCacheKeyKeepsFullHistoryAndInstructions(t *testing.T
 					require.Contains(t, string(s.upstream.lastBody), fmt.Sprintf("history-marker-%02d", i))
 				}
 				if typ == AccountTypeAPIKey {
-					require.NotEmpty(t, gjson.GetBytes(s.upstream.lastBody, "prompt_cache_key").String())
+					cacheKey := gjson.GetBytes(s.upstream.lastBody, "prompt_cache_key").String()
+					require.NotEmpty(t, cacheKey)
+					require.Empty(t, s.svc.getOpenAICompatSessionResponseID(context.Background(), s.c, s.account, cacheKey))
+
+					// Even an existing binding (for example after a model switch)
+					// must not turn cache-key support into incremental continuation.
+					s.svc.bindOpenAICompatSessionResponseID(context.Background(), s.c, s.account, cacheKey, "resp_legacy")
+					messages = append(messages, map[string]string{"role": "user", "content": "next-turn-marker"})
+					nextBody, err := json.Marshal(map[string]any{"model": model, "system": "caller-owned-instructions", "max_tokens": 32, "messages": messages})
+					require.NoError(t, err)
+					nextCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
+					nextCtx.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(string(nextBody)))
+					require.Equal(t, "resp_legacy", s.svc.getOpenAICompatSessionResponseID(context.Background(), nextCtx, s.account, cacheKey))
+					s.upstream.resp = openAICompatSSECompletedResponse("resp_next", model)
+					_, err = s.svc.ForwardAsAnthropic(context.Background(), nextCtx, s.account, nextBody, cacheKey, "")
+					require.NoError(t, err)
+					require.False(t, gjson.GetBytes(s.upstream.lastBody, "previous_response_id").Exists())
+					require.NotContains(t, string(s.upstream.lastBody), openAICompatClaudeCodeTodoGuardMarker)
+					require.Contains(t, string(s.upstream.lastBody), "caller-owned-instructions")
+					require.Contains(t, string(s.upstream.lastBody), "next-turn-marker")
+					for i := range 30 {
+						require.Contains(t, string(s.upstream.lastBody), fmt.Sprintf("history-marker-%02d", i))
+					}
 				}
 			})
 		}

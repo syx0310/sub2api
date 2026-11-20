@@ -34,7 +34,9 @@ func openAICompatContinuationEnabled(account *Account, model string) bool {
 	if account == nil || account.Type != AccountTypeAPIKey {
 		return false
 	}
-	return shouldAutoInjectPromptCacheKeyForCompat(model)
+	// A cache hint is not consent to replace full history with a stored response
+	// anchor. Keep stateful continuation within its existing compatibility scope.
+	return useLegacyOpenAICompatReplayPolicy(model)
 }
 
 func trimAnthropicCompatResponsesInputToLatestTurn(req *apicompat.ResponsesRequest) {
