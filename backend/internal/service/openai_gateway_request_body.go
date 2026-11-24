@@ -1292,14 +1292,17 @@ func newOpenAIRequestView(body []byte) openAIRequestView {
 
 	view := openAIRequestView{body: body}
 	var seen uint8
-	// Scan the body without copying, but own the few extracted scalars: model,
-	// effort and tier can escape into async usage recording after the request's
-	// memory lease is released. A borrowed small string would pin the full body.
+	// parseRawJSONView reads body without copying, so extracted strings alias the
+	// body. They flow into usage logs and async tasks that outlive the request, so
+	// clone them; otherwise a multi-MB body stays alive after its budget is freed.
+	field := func(value gjson.Result) string {
+		return strings.Clone(strings.TrimSpace(value.String()))
+	}
 	parseRawJSONView(body).ForEach(func(key, value gjson.Result) bool {
 		switch key.Str {
 		case "model":
 			if seen&modelField == 0 {
-				view.Model = strings.Clone(strings.TrimSpace(value.String()))
+				view.Model = field(value)
 				seen |= modelField
 			}
 		case "stream":
@@ -1309,22 +1312,22 @@ func newOpenAIRequestView(body []byte) openAIRequestView {
 			}
 		case "prompt_cache_key":
 			if seen&promptCacheKeyField == 0 {
-				view.PromptCacheKey = strings.Clone(strings.TrimSpace(value.String()))
+				view.PromptCacheKey = field(value)
 				seen |= promptCacheKeyField
 			}
 		case "previous_response_id":
 			if seen&previousResponseIDField == 0 {
-				view.PreviousResponseID = strings.Clone(strings.TrimSpace(value.String()))
+				view.PreviousResponseID = field(value)
 				seen |= previousResponseIDField
 			}
 		case "service_tier":
 			if seen&serviceTierField == 0 {
-				view.ServiceTier = strings.Clone(strings.TrimSpace(value.String()))
+				view.ServiceTier = field(value)
 				seen |= serviceTierField
 			}
 		case "reasoning":
 			if seen&reasoningField == 0 {
-				view.ReasoningEffort = strings.Clone(strings.TrimSpace(value.Get("effort").String()))
+				view.ReasoningEffort = field(value.Get("effort"))
 				seen |= reasoningField
 			}
 		}
@@ -2185,14 +2188,10 @@ func explicitRequestedReasoningEffortFromBody(body []byte) string {
 // later persist "xhigh".
 func CanonicalRequestedReasoningEffort(body []byte, modelCandidates ...string) *string {
 	if _, effort, present := lastOpenAIConfigurationEffort(body); present {
-		return openAIWSTrimmedStringPtr(NormalizeMaxReasoningEffort(effort))
+		return openAIWSTrimmedStringPtr(normalizeReasoningEffortMappingSource(effort))
 	}
 	if raw := explicitRequestedReasoningEffortFromBody(body); raw != "" {
-		canonical := NormalizeMaxReasoningEffort(raw)
-		if canonical == "" {
-			return nil
-		}
-		return &canonical
+		return optionalTrimmedStringPtr(normalizeReasoningEffortMappingSource(raw))
 	}
 	for _, model := range modelCandidates {
 		if value := canonicalReasoningEffortFromModelSuffix(model); value != "" {
@@ -3021,7 +3020,7 @@ func CanonicalRequestedReasoningEffortFromReqBody(reqBody map[string]any, modelC
 		return CanonicalRequestedReasoningEffort(nil, modelCandidates...)
 	}
 	if effort, present := lastOpenAIConfigurationEffortMap(reqBody["input"]); present {
-		return openAIWSTrimmedStringPtr(NormalizeMaxReasoningEffort(effort))
+		return openAIWSTrimmedStringPtr(normalizeReasoningEffortMappingSource(effort))
 	}
 	raw := ""
 	if reasoning, ok := reqBody["reasoning"].(map[string]any); ok {
@@ -3035,11 +3034,7 @@ func CanonicalRequestedReasoningEffortFromReqBody(reqBody map[string]any, modelC
 		}
 	}
 	if raw != "" {
-		canonical := NormalizeMaxReasoningEffort(raw)
-		if canonical == "" {
-			return nil
-		}
-		return &canonical
+		return optionalTrimmedStringPtr(normalizeReasoningEffortMappingSource(raw))
 	}
 	return CanonicalRequestedReasoningEffort(nil, modelCandidates...)
 }

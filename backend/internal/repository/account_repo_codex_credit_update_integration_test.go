@@ -22,14 +22,14 @@ type creditInterleavedAdminRepo struct {
 	beforeSave func(context.Context, *service.Account) error
 }
 
-func (r *creditInterleavedAdminRepo) UpdateWithAccountBillingSettings(ctx context.Context, account *service.Account, probe, sync *bool, rate *float64, credit *bool) error {
+func (r *creditInterleavedAdminRepo) UpdateWithAccountBillingSettings(ctx context.Context, account *service.Account, settings service.AccountBillingSettingsUpdate) error {
 	if before := r.beforeSave; before != nil {
 		r.beforeSave = nil
 		if err := before(ctx, account); err != nil {
 			return err
 		}
 	}
-	return r.accountRepository.UpdateWithAccountBillingSettings(ctx, account, probe, sync, rate, credit)
+	return r.accountRepository.UpdateWithAccountBillingSettings(ctx, account, settings)
 }
 
 func TestAdminAccountEditPreservesConcurrentCodexCreditExhaustion(t *testing.T) {
@@ -68,7 +68,7 @@ func TestAdminAccountEditPreservesConcurrentCodexCreditExhaustion(t *testing.T) 
 				}
 				return quota.CacheCreditsSnapshot(ctx, account.ID, &service.OpenAIQuotaUsage{FetchedAt: time.Now().Unix(), Credits: &service.OpenAICredits{HasCredits: true}})
 			}}
-			admin := service.NewAdminService(nil, nil, nil, wrapped, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+			admin := service.NewAdminService(nil, nil, nil, wrapped, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 			input := &service.UpdateAccountInput{Name: "edited name"}
 			if fullForm {
 				input.Extra = maps.Clone(account.Extra)
@@ -171,7 +171,7 @@ func TestAccountBillingEditInCallerTransactionPreservesCreditAndCatalogState(t *
 			t.Cleanup(func() { _ = tx.Rollback() })
 			txCtx := dbent.NewTxContext(ctx, tx)
 			// Invoke the original repository, not a manually transaction-bound one.
-			require.NoError(t, repo.UpdateWithAccountBillingSettings(txCtx, stale, nil, nil, nil, nil))
+			require.NoError(t, repo.UpdateWithAccountBillingSettings(txCtx, stale, service.AccountBillingSettingsUpdate{SetName: true}))
 			require.Empty(t, cache.setAccounts, "never publish an uncommitted snapshot")
 			inside, err := repo.GetByID(txCtx, account.ID)
 			require.NoError(t, err)

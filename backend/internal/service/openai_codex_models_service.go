@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -511,6 +512,7 @@ func configuredGPT6AstraModelDescriptor() configuredCodexModelDescriptor {
 
 type codexModelMetadataOverride struct {
 	UpstreamModelMetadata
+	audioInput              bool
 	reasoningConflict       bool
 	inputModalitiesConflict bool
 }
@@ -1033,6 +1035,7 @@ func buildCodexModelsManifest(
 			// a stale official Astra snapshot cannot downgrade the catalog.
 			descriptor.InputModalities = []string{"text", "image"}
 		}
+		descriptor.InputModalities = codexAudioInputModalities(descriptor.InputModalities, modelMetadata[modelID].audioInput)
 		if metadataModelID != modelID {
 			descriptor.DisplayName = modelID
 			descriptor.Description = configuredCodexCustomDescription
@@ -1058,6 +1061,17 @@ func buildCodexModelsManifest(
 	return json.Marshal(struct {
 		Models []json.RawMessage `json:"models"`
 	}{Models: models})
+}
+
+func codexAudioInputModalities(modalities []string, supported bool) []string {
+	modalities = slices.Clone(modalities)
+	if !supported {
+		return slices.DeleteFunc(modalities, func(modality string) bool { return modality == "audio" })
+	}
+	if !slices.Contains(modalities, "audio") {
+		return append(modalities, "audio")
+	}
+	return modalities
 }
 
 func codexCatalogMetadataModels(
@@ -1837,7 +1851,8 @@ func (s *OpenAIGatewayService) FetchCodexModelsManifest(ctx context.Context, acc
 	headers := make(http.Header)
 	if useAPIKeyUpstream {
 		headers.Set("Authorization", "Bearer "+authToken)
-		credAccount.ApplyHeaderOverrides(headers)
+		// 清单按请求头分桶缓存并跨用户共享：不携带用户身份。
+		credAccount.ApplyHeaderOverrides(withoutHeaderOverrideRequestScope(ctx), headers)
 	} else {
 		authHeaders, authErr := s.buildOpenAIAuthenticationHeaders(ctx, credAccount, authToken)
 		if authErr != nil {
@@ -2302,9 +2317,23 @@ func convertOpenAIModelListToCodexManifestForAccount(body []byte, account *Accou
 		metadataModels[id] = capabilityModel
 		capabilities := accountCodexToolCapabilities(account, capabilityModel)
 		applyCodexToolCapabilities(capabilities, entry, true)
-		modelMetadata[id] = codexModelMetadataOverride{UpstreamModelMetadata: UpstreamModelMetadata{
-			CodexToolCapabilities: capabilities,
-		}}
+		var modalities []string
+		_ = json.Unmarshal(entry["input_modalities"], &modalities)
+		_, hasModalities := entry["input_modalities"]
+		if !hasModalities {
+			var declared modelsDevModalities
+			_ = json.Unmarshal(entry["modalities"], &declared)
+			modalities = declared.Input
+			_, hasModalities = entry["modalities"]
+		}
+		if !hasModalities && account != nil {
+			synced, _ := account.GetUpstreamModelMetadata(capabilityModel)
+			modalities = synced.InputModalities
+		}
+		modelMetadata[id] = codexModelMetadataOverride{
+			UpstreamModelMetadata: UpstreamModelMetadata{CodexToolCapabilities: capabilities},
+			audioInput:            accountCodexModelSupportsAudioInput(account, capabilityModel, normalizeCodexInputModalities(modalities)),
+		}
 	}
 	if len(modelIDs) == 0 {
 		return body
@@ -2325,7 +2354,83 @@ func convertOpenAIModelListToCodexManifestForAccount(body []byte, account *Accou
 	if err != nil {
 		return body
 	}
-	return converted
+	return applyLiveCodexListInputCapabilities(converted, body)
+}
+
+// /models list conversion synthesizes descriptors. Restore explicit live
+// capability declarations afterwards so a synced or offline fallback cannot
+// turn null/[]/false into an audio or image grant.
+func applyLiveCodexListInputCapabilities(manifest, source []byte) []byte {
+	var list struct {
+		Data []map[string]json.RawMessage `json:"data"`
+	}
+	if json.Unmarshal(source, &list) != nil || len(list.Data) == 0 {
+		return manifest
+	}
+	declared := make(map[string]map[string]json.RawMessage, len(list.Data))
+	for _, entry := range list.Data {
+		var id string
+		if json.Unmarshal(entry["id"], &id) != nil {
+			continue
+		}
+		fields := make(map[string]json.RawMessage)
+		if raw, exists := entry["input_modalities"]; exists {
+			var modalities []string
+			if json.Unmarshal(raw, &modalities) == nil {
+				if modalities == nil {
+					raw = json.RawMessage("[]")
+				}
+				fields["input_modalities"] = raw
+			}
+		} else if raw, exists := entry["modalities"]; exists {
+			var modalities modelsDevModalities
+			if json.Unmarshal(raw, &modalities) == nil {
+				if modalities.Input == nil {
+					modalities.Input = []string{}
+				}
+				fields["input_modalities"], _ = json.Marshal(modalities.Input)
+			}
+		}
+		if raw, exists := entry["supports_image_detail_original"]; exists {
+			var supported bool
+			if json.Unmarshal(raw, &supported) == nil {
+				fields["supports_image_detail_original"], _ = json.Marshal(supported)
+			}
+		}
+		if len(fields) > 0 {
+			declared[strings.TrimSpace(id)] = fields
+		}
+	}
+	if len(declared) == 0 {
+		return manifest
+	}
+	var root map[string]json.RawMessage
+	if json.Unmarshal(manifest, &root) != nil {
+		return manifest
+	}
+	var models []map[string]json.RawMessage
+	if json.Unmarshal(root["models"], &models) != nil {
+		return manifest
+	}
+	for _, model := range models {
+		var slug string
+		if json.Unmarshal(model["slug"], &slug) != nil {
+			continue
+		}
+		for field, value := range declared[slug] {
+			model[field] = value
+		}
+	}
+	var err error
+	root["models"], err = json.Marshal(models)
+	if err != nil {
+		return manifest
+	}
+	updated, err := json.Marshal(root)
+	if err != nil {
+		return manifest
+	}
+	return updated
 }
 
 // completeAPIKeyCodexModelsManifestMetadata fills fields omitted by standard
@@ -2349,6 +2454,9 @@ func (s *OpenAIGatewayService) CompleteAPIKeyCodexModelsManifestForClient(manife
 	body, err = applySyncedAPIKeyCodexModelMetadata(body, account, manifest.convertedFromOpenAIModelList)
 	if err != nil {
 		return err
+	}
+	if manifest.convertedFromOpenAIModelList {
+		body = applyLiveCodexListInputCapabilities(body, manifest.upstreamSourceBody)
 	}
 	body, err = completeAPIKeyCodexModelsManifestMetadata(
 		body,
@@ -2443,7 +2551,7 @@ func applySyncedAPIKeyCodexModelMetadata(body []byte, account *Account, overwrit
 			}
 			current, currentExists := model[field]
 			current = bytes.TrimSpace(current)
-			if !overwriteLocalDefaults && currentExists && len(current) > 0 && !bytes.Equal(current, []byte("null")) {
+			if !overwriteLocalDefaults && currentExists {
 				continue
 			}
 			if bytes.Equal(current, bytes.TrimSpace(value)) {
@@ -2529,7 +2637,8 @@ func completeAPIKeyCodexModelsManifestMetadata(body []byte, completeAll bool, ac
 		completeDescriptor := completeAll || isDeepSeekCodexModel(capabilityModel)
 		forceOfficialImage := officialOpenAI && isOpenAICodexImageInputModel(capabilityModel)
 		forceSparkText := isCodexSparkModel(capabilityModel)
-		if !completeDescriptor && !forceOfficialImage && !forceSparkText {
+		filterAudio := account != nil && resolveUpstreamProtocol(account, APIProtocolResponses, capabilityModel, nil) != APIProtocolResponses
+		if !completeDescriptor && !forceOfficialImage && !forceSparkText && !filterAudio {
 			continue
 		}
 		// These two ModelInfo fields are non-nullable in Codex. An explicit
@@ -2551,6 +2660,8 @@ func completeAPIKeyCodexModelsManifestMetadata(body []byte, completeAll bool, ac
 			descriptor.DisplayName = slug
 			descriptor.Description = configuredCodexCustomDescription
 		}
+		// Native audio must be established by the account, not an offline descriptor.
+		descriptor.InputModalities = codexAudioInputModalities(descriptor.InputModalities, false)
 		descriptor.SupportsSearchTool = shouldForwardOpenAIResponsesViaRawChatCompletions(account)
 		if accountCodexModelSupportsImageInput(account, capabilityModel) {
 			descriptor.InputModalities = []string{"text", "image"}
@@ -2589,6 +2700,16 @@ func completeAPIKeyCodexModelsManifestMetadata(body []byte, completeAll bool, ac
 			imageDetailOriginal := json.RawMessage("true")
 			if _, declared := model["supports_image_detail_original"]; !declared {
 				model["supports_image_detail_original"] = imageDetailOriginal
+				modelChanged = true
+			}
+		}
+		if filterAudio {
+			var modalities []string
+			if json.Unmarshal(model["input_modalities"], &modalities) == nil && slices.Contains(modalities, "audio") {
+				model["input_modalities"], err = json.Marshal(codexAudioInputModalities(modalities, false))
+				if err != nil {
+					return nil, fmt.Errorf("encode input modalities for model %q: %w", slug, err)
+				}
 				modelChanged = true
 			}
 		}

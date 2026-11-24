@@ -21,6 +21,9 @@ import (
 // ChatCompletions handles OpenAI Chat Completions API requests.
 // POST /v1/chat/completions
 func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
+	if !h.validateCodexResponseNegotiation(c) {
+		return
+	}
 	streamStarted := false
 	defer h.recoverResponsesPanic(c, &streamStarted)
 

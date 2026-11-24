@@ -101,7 +101,18 @@ func writeOpenAICompactSSEFailure(c *gin.Context, statusCode int, errorBody []by
 	if message == "" {
 		message = "Upstream compact request failed with HTTP " + strconv.Itoa(statusCode)
 	}
-	writeOpenAICompactSSEFailureMessage(c, statusCode, "upstream_error", message)
+	details := map[string]any{"message": message, "code": "upstream_error"}
+	if code := openAIPassthroughClientErrorCode(nil, errorBody); code != "" {
+		details["code"] = code
+	}
+	for _, field := range []string{"type", "param"} {
+		if value := openAIPassthroughClientErrorField(nil, gjson.GetBytes(errorBody, "error."+field)); value != "" {
+			details[field] = value
+		}
+	}
+	copyOpenAIPublicMisalignmentDetails(details, errorBody)
+	copyOpenAIResponseRetryHeaders(details, errorBody, nil)
+	writeOpenAICompactSSEFailureDetails(c, statusCode, "upstream_error", details)
 }
 
 // writeOpenAICompactSSEFailureMessage 写出 response.failed 终止事件。Codex 对
@@ -109,10 +120,18 @@ func writeOpenAICompactSSEFailure(c *gin.Context, statusCode int, errorBody []by
 // 不被识别，会退化为 "stream closed before response.completed" 盲重连）。
 // 同时标记流内错误，保证挂在 200 流上的失败仍进入 ops 错误看板。
 func writeOpenAICompactSSEFailureMessage(c *gin.Context, statusCode int, errType, message string) {
+	writeOpenAICompactSSEFailureEvent(c, statusCode, errType, errType, message)
+}
+
+func writeOpenAICompactSSEFailureEvent(c *gin.Context, statusCode int, opsErrType, code, message string) {
+	writeOpenAICompactSSEFailureDetails(c, statusCode, opsErrType, map[string]any{"code": code, "message": message})
+}
+
+func writeOpenAICompactSSEFailureDetails(c *gin.Context, statusCode int, opsErrType string, details map[string]any) {
 	if c == nil {
 		return
 	}
-	MarkOpsStreamError(c, errType, message, statusCode)
+	MarkOpsStreamError(c, opsErrType, stringValue(details["message"]), statusCode)
 	payload, err := json.Marshal(map[string]any{
 		"type":            "response.failed",
 		"sequence_number": 0,
@@ -124,10 +143,7 @@ func writeOpenAICompactSSEFailureMessage(c *gin.Context, statusCode int, errType
 			"created_at": time.Now().Unix(),
 			"status":     "failed",
 			"output":     []any{},
-			"error": map[string]any{
-				"code":    errType,
-				"message": message,
-			},
+			"error":      details,
 		},
 	})
 	if err != nil {

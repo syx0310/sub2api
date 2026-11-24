@@ -160,7 +160,7 @@ func (s *OpenAIGatewayService) bufferChatCompletionsAsAnthropic(
 	anthropicResp := apicompat.ChatCompletionsResponseToAnthropic(ccResp, compositeClientModel(c.Request.Context(), originalModel))
 
 	if s.responseHeaderFilter != nil {
-		responseheaders.WriteFilteredHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
+		responseheaders.WriteFilteredHeaders(c.Writer.Header(), withoutUpstreamCodexCatalogRevision(resp.Header), s.responseHeaderFilter)
 	}
 	c.JSON(http.StatusOK, anthropicResp)
 

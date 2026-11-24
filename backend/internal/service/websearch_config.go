@@ -25,7 +25,7 @@ type WebSearchEmulationConfig struct {
 
 // WebSearchProviderConfig describes a single search provider.
 type WebSearchProviderConfig struct {
-	Type             string `json:"type"`                    // brave | tavily | tavily_hikari
+	Type             string `json:"type"`                    // brave | tavily | tavily_hikari | exa
 	APIKey           string `json:"api_key,omitempty"`       // secret — omitted in API responses
 	APIKeyConfigured bool   `json:"api_key_configured"`      // read-only mask
 	APIBaseURL       string `json:"api_base_url,omitempty"`  // optional Tavily-compatible base URL
@@ -44,6 +44,7 @@ var validProviderTypes = map[string]bool{
 	websearch.ProviderTypeBrave:        true,
 	websearch.ProviderTypeTavily:       true,
 	websearch.ProviderTypeTavilyHikari: true,
+	websearch.ProviderTypeExa:          true,
 }
 
 func (s *SettingService) validateWebSearchConfig(cfg *WebSearchEmulationConfig) error {

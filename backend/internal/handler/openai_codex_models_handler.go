@@ -68,6 +68,7 @@ func (h *OpenAIGatewayHandler) CodexModels(c *gin.Context) {
 			if c.Request.Context().Err() != nil {
 				return
 			}
+			h.gatewayService.RememberCodexCatalogRevision(apiKey, c.Query("client_version"), "", pinnedManifest.ETag)
 			writeOpenAIModelsResponse(c, pinnedManifest)
 			return
 		}
@@ -87,6 +88,7 @@ func (h *OpenAIGatewayHandler) CodexModels(c *gin.Context) {
 			return
 		}
 		if configured {
+			h.gatewayService.RememberCodexCatalogRevision(apiKey, c.Query("client_version"), "", configuredManifest.ETag)
 			writeOpenAIModelsResponse(c, configuredManifest)
 			return
 		}
@@ -148,6 +150,7 @@ func (h *OpenAIGatewayHandler) CodexModels(c *gin.Context) {
 			return
 		}
 
+		h.gatewayService.RememberCodexCatalogRevision(apiKey, c.Query("client_version"), "", manifest.ETag)
 		writeOpenAIModelsResponse(c, manifest)
 		return
 	}

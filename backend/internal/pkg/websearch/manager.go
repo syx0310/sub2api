@@ -21,7 +21,7 @@ import (
 
 // ProviderConfig holds the configuration for a single search provider.
 type ProviderConfig struct {
-	Type         string `json:"type"`                    // ProviderTypeBrave | ProviderTypeTavily
+	Type         string `json:"type"`                    // ProviderTypeBrave | ProviderTypeTavily | ProviderTypeExa
 	APIKey       string `json:"api_key"`                 // secret
 	APIBaseURL   string `json:"api_base_url,omitempty"`  // optional provider base URL
 	QuotaLimit   int64  `json:"quota_limit"`             // 0 = unlimited
@@ -467,6 +467,8 @@ func (m *Manager) buildProvider(cfg ProviderConfig, client *http.Client) Provide
 		return NewTavilyProvider(cfg.APIKey, client)
 	case ProviderTypeTavilyHikari:
 		return NewTavilyHikariProvider(cfg.APIKey, cfg.APIBaseURL, client)
+	case exaProviderName:
+		return NewExaProvider(cfg.APIKey, client)
 	default:
 		slog.Warn("websearch: unknown provider type, falling back to brave",
 			"type", cfg.Type)

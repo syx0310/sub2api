@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -422,10 +423,9 @@ func TestOpenAIStreamCapacityShedErrorFramePrecedingFailedStillFailsOver(t *test
 	require.Empty(t, rec.Body.String())
 }
 
-// 流中途（已有真实输出）降载时无法再 failover，此时必须把降载码改写为客户端
-// 可重试的 server_error 再通过唯一 response.failed 终态转发——Codex 对
-// server_is_overloaded/slow_down 判致命并终止会话，对其余错误码执行内置退避重试。
-func TestOpenAIStreamCapacityShedAfterOutputRewritesCodeForClient(t *testing.T) {
+// After semantic output there is no gateway replay. Preserve the original
+// capacity code in the single terminal event for the client's retry policy.
+func TestOpenAIStreamCapacityShedAfterOutputPreservesCodeForClient(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	logSink, restore := captureStructuredLog(t)
 	defer restore()
@@ -466,9 +466,9 @@ func TestOpenAIStreamCapacityShedAfterOutputRewritesCodeForClient(t *testing.T) 
 	require.Contains(t, body, "partial")
 	require.NotContains(t, body, "event: error")
 	require.Equal(t, 1, strings.Count(body, "event: response.failed"))
-	require.Equal(t, 1, strings.Count(body, `"code":"server_error"`))
-	require.Contains(t, body, `"code":"server_error"`)
-	require.NotContains(t, body, "server_is_overloaded")
+	require.Equal(t, 1, strings.Count(body, `"code":"server_is_overloaded"`))
+	require.Contains(t, body, `"code":"server_is_overloaded"`)
+	require.NotContains(t, body, "server_error")
 	require.Contains(t, body, "Our servers are currently overloaded")
 	require.True(t, logSink.ContainsMessage("gateway.failover_suppressed_after_semantic_output"))
 	require.True(t, logSink.ContainsFieldValue("path", "native_sse"))
@@ -528,68 +528,27 @@ func TestOpenAIStreamProcessingFailureAfterOutputIsRecorded(t *testing.T) {
 	}
 }
 
-// helper 单测：只有降载码被改写，其余错误码（尤其 rate_limit_exceeded，客户端
-// 依赖其原码解析重试延时）必须原样保留。
-func TestSanitizeOpenAICapacityShedErrorCodeForClient(t *testing.T) {
-	cases := []struct {
-		name        string
-		payload     string
-		wantChanged bool
-		wantContain string
-	}{
-		{
-			name:        "failed事件嵌套code改写",
-			payload:     `{"type":"response.failed","response":{"error":{"code":"server_is_overloaded","message":"overloaded"}}}`,
-			wantChanged: true,
-			wantContain: `"code":"server_error"`,
-		},
-		{
-			name:        "error帧裸code改写",
-			payload:     `{"type":"error","error":{"code":"slow_down","message":"slow down"}}`,
-			wantChanged: true,
-			wantContain: `"code":"server_error"`,
-		},
-		{
-			name:        "failed事件只有过载文案时补充code",
-			payload:     `{"type":"response.failed","response":{"error":{"message":"Our servers are currently overloaded. Please try again later."}}}`,
-			wantChanged: true,
-			wantContain: `"code":"server_error"`,
-		},
-		{
-			name:        "error帧只有过载文案时补充code",
-			payload:     `{"type":"error","error":{"message":"Server is overloaded. Please try again later."}}`,
-			wantChanged: true,
-			wantContain: `"code":"server_error"`,
-		},
-		{
-			name:        "rate_limit不改写",
-			payload:     `{"type":"response.failed","response":{"error":{"code":"rate_limit_exceeded","message":"try again in 3s"}}}`,
-			wantChanged: false,
-			wantContain: `"code":"rate_limit_exceeded"`,
-		},
-		{
-			name:        "普通server_error不改写",
-			payload:     `{"type":"response.failed","response":{"error":{"code":"server_error","message":"boom"}}}`,
-			wantChanged: false,
-			wantContain: `"code":"server_error"`,
-		},
-		{
-			name:        "非JSON不改写",
-			payload:     `not-json`,
-			wantChanged: false,
-			wantContain: `not-json`,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			out, changed := sanitizeOpenAICapacityShedErrorCodeForClient([]byte(tc.payload))
-			require.Equal(t, tc.wantChanged, changed)
-			require.Contains(t, string(out), tc.wantContain)
-			if changed {
-				require.NotContains(t, string(out), "server_is_overloaded")
-				require.NotContains(t, string(out), "slow_down")
+// Capacity codes and server retry advice must reach current Codex unchanged.
+func TestOpenAICapacityClientErrorPreservesRetrySemantics(t *testing.T) {
+	for _, code := range []string{"server_is_overloaded", "slow_down", "policy_capacity_unavailable", "rate_limit_exceeded", "server_error", "cyber_policy"} {
+		for _, event := range []string{"error", "response.failed"} {
+			for _, retry := range []string{"", "3"} {
+				errorBody := map[string]any{"code": code, "message": "upstream rejected request"}
+				if retry != "" {
+					errorBody["headers"] = map[string]string{"Retry-After": retry}
+				}
+				payload := map[string]any{"type": event, "error": errorBody}
+				if event == "response.failed" {
+					delete(payload, "error")
+					payload["response"] = map[string]any{"error": errorBody}
+				}
+				raw, err := json.Marshal(payload)
+				require.NoError(t, err)
+				out, changed := sanitizeOpenAIResponseFailedEventForClient(raw, event, false)
+				require.False(t, changed)
+				require.Equal(t, raw, out)
 			}
-		})
+		}
 	}
 }
 

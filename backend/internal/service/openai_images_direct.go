@@ -281,7 +281,7 @@ func (s *OpenAIGatewayService) handleCodexDirectImagesNonStreamingResponse(resp 
 			body = codexDirectImageURL(body, fmt.Sprintf("data.%d.", i), format)
 		}
 	}
-	responseheaders.WriteFilteredHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
+	responseheaders.WriteFilteredHeaders(c.Writer.Header(), withoutUpstreamCodexCatalogRevision(resp.Header), s.responseHeaderFilter)
 	contentType := "application/json"
 	if s.cfg != nil && !s.cfg.Security.ResponseHeaders.Enabled {
 		if upstreamType := strings.TrimSpace(resp.Header.Get("Content-Type")); upstreamType != "" {

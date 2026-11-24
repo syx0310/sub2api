@@ -292,7 +292,7 @@ func (s *openAIWSReasoningSession) stamp(result *OpenAIForwardResult) {
 		result.Prewarm = frame.semantics.Prewarm
 		if frame.tracked {
 			result.ReasoningEffort = openAIWSTrimmedStringPtr(frame.effective)
-			result.RequestedReasoningEffort = openAIWSTrimmedStringPtr(NormalizeMaxReasoningEffort(frame.value.requested))
+			result.RequestedReasoningEffort = openAIWSTrimmedStringPtr(normalizeReasoningEffortMappingSource(frame.value.requested))
 		}
 		if frame.semantics.Prewarm {
 			result.FirstTokenMs = nil
@@ -303,6 +303,6 @@ func (s *openAIWSReasoningSession) stamp(result *OpenAIForwardResult) {
 func (s *openAIWSReasoningSession) stampPassthrough(meta *openAIWSPassthroughUsageMeta) {
 	if frame := s.active.Load(); frame != nil && frame.tracked {
 		meta.reasoningEffort.Store(openAIWSTrimmedStringPtr(frame.effective))
-		meta.requestedReasoningEffort.Store(openAIWSTrimmedStringPtr(NormalizeMaxReasoningEffort(frame.value.requested)))
+		meta.requestedReasoningEffort.Store(openAIWSTrimmedStringPtr(normalizeReasoningEffortMappingSource(frame.value.requested)))
 	}
 }

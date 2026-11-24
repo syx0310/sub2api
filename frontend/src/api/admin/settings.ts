@@ -1573,7 +1573,7 @@ export async function updateBetaPolicySettings(
 // --- Web Search Emulation Config ---
 
 export interface WebSearchProviderConfig {
-  type: "brave" | "tavily" | "tavily_hikari";
+  type: "brave" | "tavily" | "tavily_hikari" | "exa";
   api_key: string;
   api_key_configured: boolean;
   api_base_url?: string;

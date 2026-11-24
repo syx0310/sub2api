@@ -10,7 +10,7 @@ import (
 )
 
 func TestCodexExternalContextValidationAndReplay(t *testing.T) {
-	for _, name := range []string{"browser_info", "goal_objective", "untrusted_context", "untrusted_content"} {
+	for _, name := range []string{"browser_info", "goal_objective", "untrusted_context", "untrusted_content", "ide_context", "proposed_plan"} {
 		body := []byte(fmt.Sprintf(`{"model":"gpt-6.2-sol","input":[{"type":"function_call_output","namespace":"agent","name":%q,"output":"external value"}]}`, name))
 		var request map[string]any
 		require.NoError(t, json.Unmarshal(body, &request))

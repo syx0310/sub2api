@@ -41,7 +41,7 @@ func openAIEncryptedLineageItemType(itemType string) bool {
 // collectOpenAIEncryptedContentDigestsRaw 收集 input 中 lineage 覆盖类型所携
 // 密文的摘要。payload 须遵守 replay 所有权不变式（零拷贝视图解析）。
 func collectOpenAIEncryptedContentDigestsRaw(payload []byte) []string {
-	if len(payload) == 0 || hasOpenAIEncryptedCompactionInput(payload) {
+	if len(payload) == 0 || hasOpenAIProtectedEncryptedContextInput(payload) {
 		return nil
 	}
 	input := gjson.Get(openAIWSPayloadStringView(payload), "input")
