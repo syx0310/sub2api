@@ -22,6 +22,18 @@ func TestFilterSchedulerCredentialsKeepsSubscriptionPlanType(t *testing.T) {
 	require.NotContains(t, filtered, "refresh_token")
 }
 
+func TestSchedulerImageDeclarationsPersistInProjectionAndInvalidate(t *testing.T) {
+	account := service.Account{ID: 1, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
+		Extra: map[string]any{service.ImageInputModelsExtraKey: []any{"vision"}},
+	}
+	_, payload, err := marshalSchedulerCacheAccount(account)
+	require.NoError(t, err)
+	var metadata service.Account
+	require.NoError(t, json.Unmarshal([]byte(payload), &metadata))
+	require.Equal(t, []any{"vision"}, metadata.Extra[service.ImageInputModelsExtraKey])
+	require.True(t, shouldEnqueueSchedulerOutboxForExtraUpdates(account.Extra))
+}
+
 func TestFilterSchedulerCredentialsKeepsGeminiExplicitCacheKeys(t *testing.T) {
 	filtered := filterSchedulerCredentials(map[string]any{
 		"api_key":              "k",

@@ -20,7 +20,7 @@ import (
 // Both executors speak the real WS codec to a local upstream. Compare actual
 // dispatched frames, not just helper output or a synthetic relay state machine.
 func TestOpenAIWSClientSemanticsCtxPoolPassthroughParity(t *testing.T) {
-	for _, model := range []string{"gpt-6-astra", "gpt-6.1-terra", "gpt-5.5"} {
+	for _, model := range []string{"gpt-6-astra", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-5.5"} {
 		for _, lite := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/lite=%v", model, lite), func(t *testing.T) { testOpenAIWSClientSemanticsParity(t, lite, model) })
 		}
@@ -129,7 +129,7 @@ func testOpenAIWSClientSemanticsParity(t *testing.T, lite bool, upstreamModel st
 			inputs := []string{
 				`[{"role":"user","content":"hello"}]`, `[]`,
 				`[{"role":"user","content":"think harder"},{"type":"configuration_update","reasoning":{"effort":"xhigh"}}]`,
-				`[{"type":"function_call_output","name":"external_input","output":"worker finished"}]`,
+				`[{"type":"function_call_output","name":"external_input","output":"worker finished"},{"type":"function_call_output","id":"fco_world","namespace":"agent","name":"custom_source","output":""},{"type":"function_call_output","id":"fco_reply","namespace":"guardian","name":"subagent_reply","output":[{"type":"input_text","text":"[assistant:/root/subagent → /root]\nresult"},{"type":"encrypted_content","encrypted_content":"sealed"}]}]`,
 				`[{"type":"compaction_trigger"}]`,
 				`[{"role":"user","content":"after compaction"}]`,
 				`[{"role":"user","content":"memory"}]`,
@@ -229,6 +229,7 @@ func testOpenAIWSClientSemanticsParity(t *testing.T, lite bool, upstreamModel st
 						require.Equal(t, "high", gjson.GetBytes(frame, "input.1.reasoning.effort").String())
 					}
 					if turn == 4 {
+						require.JSONEq(t, input, gjson.GetBytes(frame, "input").Raw, "native external context and Guardian evidence must not change")
 						require.Equal(t, "function_call_output", gjson.GetBytes(frame, "input.0.type").String())
 						require.Equal(t, "worker finished", gjson.GetBytes(frame, "input.0.output").String())
 					}

@@ -72,12 +72,18 @@ func TestGatewayRoutesPinnedModelsDispatchesOrdinaryAndCodexRequests(t *testing.
 		CodexModelsManifestConfig: service.GroupCodexModelsManifestConfig{Enabled: true, AccountIDs: []int64{7}}}
 	router := gin.New()
 	RegisterGatewayRoutes(router, h, servermiddleware.APIKeyAuthMiddleware(func(c *gin.Context) {
+		if c.GetHeader("Authorization") != "Bearer client-key" {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": gin.H{"type": "authentication_error"}})
+			return
+		}
 		c.Set(string(servermiddleware.ContextKeyAPIKey), &service.APIKey{GroupID: &group.ID, Group: group})
 		c.Next()
 	}), nil, nil, nil, nil, nil, cfg)
 	for _, path := range []string{"/v1/models", "/models", "/v1/models?client_version=", "/models?client_version="} {
 		w := httptest.NewRecorder()
-		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer client-key")
+		router.ServeHTTP(w, req)
 		require.Equal(t, http.StatusOK, w.Code, "%s: %s", path, w.Body.String())
 		var response struct {
 			Object string `json:"object"`
@@ -90,12 +96,24 @@ func TestGatewayRoutesPinnedModelsDispatchesOrdinaryAndCodexRequests(t *testing.
 		require.Len(t, response.Data, 1)
 		require.Equal(t, "ordinary-upstream-model", response.Data[0].ID)
 	}
-	for _, path := range []string{"/v1/models?client_version=" + service.CodexCanonicalClientVersion(), "/models?client_version=" + service.CodexCanonicalClientVersion(), "/backend-api/codex/models"} {
+	for _, path := range []string{"/v1/models?client_version=" + service.CodexCanonicalClientVersion(), "/models?client_version=" + service.CodexCanonicalClientVersion(), "/backend-api/codex/models", "/backend-api/codex/models?client_version=" + service.CodexCanonicalClientVersion()} {
+		denied := httptest.NewRecorder()
+		router.ServeHTTP(denied, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, http.StatusUnauthorized, denied.Code)
+		require.True(t, json.Valid(denied.Body.Bytes()), "catalog auth failures must not fall through to HTML")
 		w := httptest.NewRecorder()
-		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer client-key")
+		router.ServeHTTP(w, req)
 		require.Equal(t, http.StatusOK, w.Code, "%s: %s", path, w.Body.String())
 		require.Contains(t, w.Body.String(), `"slug":"gpt-5.5"`)
 		require.NotContains(t, w.Body.String(), `"data"`)
+		require.NotEmpty(t, w.Header().Get("ETag"))
+		req.Header.Set("If-None-Match", w.Header().Get("ETag"))
+		cached := httptest.NewRecorder()
+		router.ServeHTTP(cached, req)
+		require.Equal(t, http.StatusNotModified, cached.Code)
+		require.Empty(t, cached.Body.Bytes())
 	}
 	require.EqualValues(t, 1, upstream.ordinaryCalls.Load())
 	require.EqualValues(t, 1, upstream.codexCalls.Load())

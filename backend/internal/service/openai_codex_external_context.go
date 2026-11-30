@@ -31,11 +31,18 @@ func isCodexExternalContextItem(item gjson.Result) bool {
 		return false
 	}
 	output := item.Get("output")
-	namespace, name := item.Get("namespace").String(), item.Get("name").String()
+	namespaceValue, nameValue := item.Get("namespace"), item.Get("name")
+	if namespaceValue.Type != gjson.String || nameValue.Type != gjson.String {
+		return false
+	}
+	namespace, name := namespaceValue.String(), nameValue.String()
+	if !callID.Exists() && isCodexNativeContextName(namespace, name) && output.Type == gjson.String {
+		return true
+	}
 	if isCodexExternalContextName(namespace, name) {
 		return output.Type == gjson.String && validCodexExternalContextText(name, output.String())
 	}
-	return !callID.Exists() && isCodexEncryptedHookOutput(namespace, name, output)
+	return !callID.Exists() && (isCodexEncryptedHookOutput(namespace, name, output) || isCodexGuardianReply(namespace, name, output))
 }
 
 func isCodexExternalContextMap(item map[string]any) bool {
@@ -50,16 +57,90 @@ func isCodexExternalContextMap(item map[string]any) bool {
 			return false
 		}
 	}
+	if _, exists := item["call_id"]; !exists && isCodexNativeContextName(namespace, name) {
+		_, ok := item["output"].(string)
+		return ok
+	}
 	if isCodexExternalContextName(namespace, name) {
 		output, ok := item["output"].(string)
 		return ok && validCodexExternalContextText(name, output)
 	}
-	if _, exists := item["call_id"]; exists || !isCodexEncryptedHookName(namespace, name) {
+	if _, exists := item["call_id"]; exists {
+		return false
+	}
+	if !isCodexEncryptedHookName(namespace, name) && (namespace != "guardian" || name != "subagent_reply") {
 		return false
 	}
 	output, err := json.Marshal(item["output"])
 	return err == nil &&
-		isCodexEncryptedHookOutput(namespace, name, gjson.ParseBytes(output))
+		(isCodexEncryptedHookOutput(namespace, name, gjson.ParseBytes(output)) || isCodexGuardianReply(namespace, name, gjson.ParseBytes(output)))
+}
+
+// Current Codex can give untrusted external context a source-defined name and
+// an empty text value. It is data, never a tool declaration or authorization.
+// Keep the older page snapshot adapter separate; no generic text rewriting.
+func isCodexNativeContextName(namespace, name string) bool {
+	return namespace == "agent" && name != "" && len(name) <= 256 &&
+		strings.TrimSpace(name) == name && strings.IndexFunc(name, unicode.IsControl) < 0 &&
+		!strings.HasPrefix(name, "codex_apps_")
+}
+
+// Guardian projects encrypted subagent messages into standalone tool evidence.
+// Preserve ordered parts and opaque IDs/ciphertext; the MCP hook's 40 KB cap
+// does not apply to this format (normal request-size limits still apply).
+func isCodexGuardianReply(namespace, name string, output gjson.Result) bool {
+	if namespace != "guardian" || name != "subagent_reply" || !output.IsArray() {
+		return false
+	}
+	count, encrypted, valid := 0, false, true
+	output.ForEach(func(_, part gjson.Result) bool {
+		if !part.IsObject() {
+			valid = false
+			return false
+		}
+		switch part.Get("type").String() {
+		case "input_text":
+			text := part.Get("text")
+			valid = text.Type == gjson.String
+			if count == 0 {
+				header, _, ok := strings.Cut(text.String(), "]\n")
+				author, recipient, hasPaths := strings.Cut(strings.TrimPrefix(header, "[assistant:"), " → ")
+				relative, isDescendant := strings.CutPrefix(author, recipient)
+				valid = valid && ok && strings.HasPrefix(header, "[assistant:") && hasPaths && isDescendant &&
+					strings.HasPrefix(relative, "/") && validCodexAgentPath(author) && validCodexAgentPath(recipient)
+			}
+		case "encrypted_content":
+			cipher := part.Get("encrypted_content")
+			valid = count > 0 && cipher.Type == gjson.String && strings.TrimSpace(cipher.String()) != ""
+			encrypted = true
+		default:
+			valid = false
+		}
+		count++
+		return valid
+	})
+	return valid && encrypted
+}
+
+func validCodexAgentPath(path string) bool {
+	if path == "/root" || path == "/morpheus" {
+		return true
+	}
+	if !strings.HasPrefix(path, "/root/") {
+		return false
+	}
+	for segment := range strings.SplitSeq(strings.TrimPrefix(path, "/root/"), "/") {
+		if segment == "" || segment == "root" {
+			return false
+		}
+		for _, ch := range segment {
+			validCharacter := ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || ch == '_'
+			if !validCharacter {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func validCodexExternalContextText(name, output string) bool {
@@ -114,7 +195,8 @@ func hasOpenAIProtectedEncryptedContextInput(body []byte) bool {
 	input := gjson.GetBytes(body, "input")
 	protected := func(item gjson.Result) bool {
 		return item.Get("type").String() == "function_call_output" &&
-			isCodexEncryptedHookOutput(item.Get("namespace").String(), item.Get("name").String(), item.Get("output"))
+			(isCodexEncryptedHookOutput(item.Get("namespace").String(), item.Get("name").String(), item.Get("output")) ||
+				isCodexGuardianReply(item.Get("namespace").String(), item.Get("name").String(), item.Get("output")))
 	}
 	if input.IsObject() {
 		return protected(input)

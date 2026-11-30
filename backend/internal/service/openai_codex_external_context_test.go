@@ -10,7 +10,7 @@ import (
 )
 
 func TestCodexExternalContextValidationAndReplay(t *testing.T) {
-	for _, name := range []string{"browser_info", "goal_objective", "untrusted_context", "untrusted_content", "ide_context", "proposed_plan"} {
+	for _, name := range []string{"browser_info", "goal_objective", "untrusted_context", "untrusted_content", "ide_context", "proposed_plan", "terminal_info", "automation_info", "custom_source"} {
 		body := []byte(fmt.Sprintf(`{"model":"gpt-6.2-sol","input":[{"type":"function_call_output","namespace":"agent","name":%q,"output":"external value"}]}`, name))
 		var request map[string]any
 		require.NoError(t, json.Unmarshal(body, &request))
@@ -25,7 +25,7 @@ func TestCodexExternalContextValidationAndReplay(t *testing.T) {
 		}
 	}
 	for _, item := range []string{
-		`{"type":"function_call_output","namespace":"agent","name":"read_file","output":"result"}`,
+		`{"type":"function_call_output","namespace":"agent","name":"read_file","call_id":"","output":"result"}`,
 		`{"type":"function_call_output","namespace":"other","name":"browser_info","output":"result"}`,
 		`{"type":"function_call_output","namespace":"agent","name":"browser_info","call_id":null,"output":"result"}`,
 		`{"type":"function_call_output","namespace":"agent","name":"browser_info","output":[]}`,

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,6 +19,55 @@ import (
 type openAIWSTTFTModeTestEvent struct {
 	delay   time.Duration
 	payload string
+}
+
+// Start each scripted turn only after its response.create reaches the upstream.
+// Otherwise the reader can consume the next turn's delays while the client is
+// still handling the previous response, before that turn's TTFT clock starts.
+type openAIWSTTFTModeConn struct {
+	*openAIWSCaptureConn
+	requests chan struct{}
+	nextTurn bool
+}
+
+func (c *openAIWSTTFTModeConn) WriteJSON(ctx context.Context, value any) error {
+	if err := c.openAIWSCaptureConn.WriteJSON(ctx, value); err != nil {
+		return err
+	}
+	payload, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	if gjson.GetBytes(payload, "type").String() == "response.create" {
+		select {
+		case c.requests <- struct{}{}:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+func (c *openAIWSTTFTModeConn) ReadMessage(ctx context.Context) ([]byte, error) {
+	if c.nextTurn {
+		select {
+		case <-c.requests:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	payload, err := c.openAIWSCaptureConn.ReadMessage(ctx)
+	c.nextTurn = gjson.GetBytes(payload, "type").String() == "response.completed"
+	return payload, err
+}
+
+func (c *openAIWSTTFTModeConn) ReadFrame(ctx context.Context) (coderws.MessageType, []byte, error) {
+	payload, err := c.ReadMessage(ctx)
+	return coderws.MessageText, payload, err
+}
+
+func (c *openAIWSTTFTModeConn) WriteFrame(ctx context.Context, _ coderws.MessageType, payload []byte) error {
+	return c.WriteJSON(ctx, json.RawMessage(payload))
 }
 
 // openAIWSTTFTModeTestTurn replays a reasoning turn: the reasoning item is
@@ -57,14 +107,16 @@ func openAIWSTTFTModeHTTPExpectedMs(t *testing.T, events []openAIWSTTFTModeTestE
 func TestOpenAIWSFirstTokenFollowsTTFTMode(t *testing.T) {
 	for _, mode := range []string{OpenAITTFTModeSemantic, OpenAITTFTModeVisible} {
 		for _, transport := range []string{OpenAIWSIngressModePassthrough, OpenAIWSIngressModeCtxPool} {
-			t.Run(mode+"/"+transport, func(t *testing.T) {
-				runOpenAIWSPassthroughTTFTModeCase(t, mode, transport)
-			})
+			for _, delay := range []time.Duration{0, 75 * time.Millisecond} {
+				t.Run(mode+"/"+transport+"/"+delay.String(), func(t *testing.T) {
+					runOpenAIWSPassthroughTTFTModeCase(t, mode, transport, delay)
+				})
+			}
 		}
 	}
 }
 
-func runOpenAIWSPassthroughTTFTModeCase(t *testing.T, mode, transport string) {
+func runOpenAIWSPassthroughTTFTModeCase(t *testing.T, mode, transport string, clientDelay time.Duration) {
 	gin.SetMode(gin.TestMode)
 	gatewayForwardingCache.Store(&cachedGatewayForwardingSettings{openAITTFTMode: mode, expiresAt: time.Now().Add(time.Minute).UnixNano()})
 	t.Cleanup(func() {
@@ -73,13 +125,18 @@ func runOpenAIWSPassthroughTTFTModeCase(t *testing.T, mode, transport string) {
 
 	const reasoningDelay = 600 * time.Millisecond
 	const tolerance = 250 * time.Millisecond
-	// The second turn's events wait so its response.create is accepted first.
+	// Retain an upstream response delay on the second turn as well as the
+	// request gate, so both turns still check the full SSE timing rule.
 	turns := [][]openAIWSTTFTModeTestEvent{
 		openAIWSTTFTModeTestTurn("resp_ttft_1", 0, reasoningDelay),
 		openAIWSTTFTModeTestTurn("resp_ttft_2", 200*time.Millisecond, reasoningDelay),
 	}
 
-	upstreamConn := &openAIWSCaptureConn{}
+	upstreamConn := &openAIWSTTFTModeConn{
+		openAIWSCaptureConn: &openAIWSCaptureConn{},
+		requests:            make(chan struct{}, 1),
+		nextTurn:            true,
+	}
 	for _, turn := range turns {
 		for _, event := range turn {
 			upstreamConn.events = append(upstreamConn.events, []byte(event.payload))
@@ -104,10 +161,10 @@ func runOpenAIWSPassthroughTTFTModeCase(t *testing.T, mode, transport string) {
 		cache:                     &stubGatewayCache{},
 		openaiWSResolver:          NewOpenAIWSProtocolResolver(cfg),
 		toolCorrector:             NewCodexToolCorrector(),
-		openaiWSPassthroughDialer: &openAIWSCaptureDialer{conn: upstreamConn},
+		openaiWSPassthroughDialer: &openAIWSSingleConnDialer{conn: upstreamConn},
 	}
 	pool := newOpenAIWSConnPool(cfg)
-	pool.setClientDialerForTest(&openAIWSCaptureDialer{conn: upstreamConn})
+	pool.setClientDialerForTest(&openAIWSSingleConnDialer{conn: upstreamConn})
 	svc.openaiWSPool = pool
 	t.Cleanup(pool.Close)
 	account := &Account{
@@ -151,6 +208,9 @@ func runOpenAIWSPassthroughTTFTModeCase(t *testing.T, mode, transport string) {
 
 	request := []byte(`{"type":"response.create","model":"gpt-5.4","input":"hi"}`)
 	for i, turn := range turns {
+		if i > 0 {
+			time.Sleep(clientDelay)
+		}
 		writeCtx, cancelWrite := context.WithTimeout(context.Background(), 3*time.Second)
 		require.NoError(t, clientConn.Write(writeCtx, coderws.MessageText, request))
 		cancelWrite()

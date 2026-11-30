@@ -105,6 +105,8 @@ var instructionsGPT6Astra string
 
 // CodexGPT61SolMetadata is the complete official descriptor from openai/codex
 // b1e72963c3b71a9265a551e54beff078384efed9, codex-rs/models-manager/models.json.
+// Only model_messages.instructions_template is synced to rust-v0.172.0.
+// This is catalog metadata, not the server's default request instructions.
 //
 //go:embed codex_gpt61_sol.json
 var CodexGPT61SolMetadata []byte
@@ -112,6 +114,7 @@ var CodexGPT61SolMetadata []byte
 // CodexGPT61TerraMetadata is model-list metadata only, never a request prompt.
 // Source: openai/codex c587d6e54cb1e4013bf0cf9ea769edde48a23a1e,
 // codex-rs/models-manager/models.json (2026-10-27).
+// Only model_messages.instructions_template is synced to rust-v0.172.0.
 //
 //go:embed codex_gpt61_terra.json
 var CodexGPT61TerraMetadata []byte

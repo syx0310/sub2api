@@ -104,20 +104,29 @@ func openAIReasoningEffortToClaudeOutputEffort(effort string) string {
 
 // openAICompatAnthropicReasoningEffort resolves the effort emitted by the
 // Anthropic bridge after the final upstream model is known. Anthropic's max is
-// normally translated to OpenAI xhigh, but GPT-5.6 and GPT-6 accept the
-// original max value on Responses and Chat Completions.
+// normally translated to OpenAI xhigh, but GPT-5.6/GPT-6, DeepSeek and K3.1
+// accept the original max value on their compatible endpoints.
 func openAICompatAnthropicReasoningEffort(req *apicompat.AnthropicRequest, upstreamModel, convertedEffort string) string {
 	if convertedEffort == "none" {
 		return convertedEffort
 	}
-	if req == nil || req.OutputConfig == nil || !strings.EqualFold(strings.TrimSpace(req.OutputConfig.Effort), "max") {
+	if req == nil || req.OutputConfig == nil || strings.TrimSpace(req.OutputConfig.Effort) == "" {
+		// Without a client preference the bridge sends medium. DeepSeek's scale
+		// is low/high/max and has no medium, so send DeepSeek's default instead.
+		if convertedEffort == "medium" && isDeepSeekCodexModel(upstreamModel) {
+			return deepSeekDefaultReasoningEffort
+		}
+		return convertedEffort
+	}
+	if !strings.EqualFold(strings.TrimSpace(req.OutputConfig.Effort), "max") {
 		return convertedEffort
 	}
 	// This bridge-specific exception must stay narrower than the fork's generic
 	// OpenAI effort normalizer, which intentionally treats max as a distinct
 	// value for native OpenAI-compatible requests. Anthropic max maps to OpenAI
 	// xhigh for older models and is preserved only by models with a native max.
-	if !isOpenAIGPT56Model(upstreamModel) && !isOpenAIGPT6Model(upstreamModel) {
+	if !isOpenAIGPT56Model(upstreamModel) && !isOpenAIGPT6Model(upstreamModel) &&
+		!isDeepSeekCodexModel(upstreamModel) && !isKimiK31Model(upstreamModel) {
 		return convertedEffort
 	}
 	if normalized := normalizeOpenAIReasoningEffortForModel(req.OutputConfig.Effort, upstreamModel); normalized != "" {

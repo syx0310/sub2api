@@ -497,6 +497,9 @@ func buildChatMessagesFromItems(messages []ChatMessage, rawItems []json.RawMessa
 				outputRaw = bytesTrimSpace(item["tools"])
 			}
 			callID := rawString(item["call_id"])
+			if callID == "" && rawString(item["namespace"]) != "" {
+				return nil, nil, fmt.Errorf("standalone external context requires a native Responses upstream")
+			}
 			if callID == "" && invalidEmptyFunctionCallOutputs > 0 {
 				invalidEmptyFunctionCallOutputs--
 				pendingReasoning = ""
@@ -597,10 +600,86 @@ func buildChatMessagesFromItems(messages []ChatMessage, rawItems []json.RawMessa
 			pendingReasoning = ""
 			lastTurnReasoning = ""
 		}
-		messages = append(messages, msg)
+		if role == "assistant" {
+			messages = appendAssistantMessage(messages, msg)
+		} else {
+			messages = append(messages, msg)
+		}
 	}
 
 	return messages, mediaByCallID, nil
+}
+
+// appendAssistantMessage merges consecutive assistant items into one message.
+// Codex can put a commentary message after a function_call but before that
+// call's output. Keeping it separate makes normalizeChatMessagesWithToolOutputMedia
+// move the tool reply ahead of the text and leave an assistant message last,
+// which Gemini AI Studio rejects with "Requests ending with a model turn are
+// not supported."
+func appendAssistantMessage(messages []ChatMessage, msg ChatMessage) []ChatMessage {
+	if len(messages) == 0 || messages[len(messages)-1].Role != "assistant" {
+		return append(messages, msg)
+	}
+
+	prev := &messages[len(messages)-1]
+	if hasAssistantContent(msg.Content) {
+		if !hasAssistantContent(prev.Content) {
+			prev.Content = msg.Content
+		} else {
+			joined, ok := joinAssistantContent(prev.Content, msg.Content)
+			if !ok {
+				return append(messages, msg)
+			}
+			prev.Content = joined
+		}
+	}
+	if len(msg.ToolCalls) > 0 {
+		prev.ToolCalls = append(prev.ToolCalls, msg.ToolCalls...)
+	}
+	if msg.ReasoningContent != "" {
+		if prev.ReasoningContent == "" {
+			prev.ReasoningContent = msg.ReasoningContent
+		} else if prev.ReasoningContent != msg.ReasoningContent {
+			prev.ReasoningContent += "\n\n" + msg.ReasoningContent
+		}
+	}
+	return messages
+}
+
+// Preserve non-text blocks and their order when combining assistant turns.
+// Only two scalar strings use the legacy text separator.
+func hasAssistantContent(raw json.RawMessage) bool {
+	switch string(bytesTrimSpace(raw)) {
+	case "", "null", `""`, "[]":
+		return false
+	default:
+		return true
+	}
+}
+
+func joinAssistantContent(a, b json.RawMessage) (json.RawMessage, bool) {
+	var left, right string
+	if json.Unmarshal(a, &left) == nil && json.Unmarshal(b, &right) == nil {
+		joined, _ := json.Marshal(left + "\n\n" + right)
+		return joined, true
+	}
+	parts := func(raw json.RawMessage) ([]json.RawMessage, bool) {
+		var text string
+		if json.Unmarshal(raw, &text) == nil {
+			part, _ := json.Marshal(map[string]string{"type": "text", "text": text})
+			return []json.RawMessage{part}, true
+		}
+		var blocks []json.RawMessage
+		err := json.Unmarshal(raw, &blocks)
+		return blocks, err == nil
+	}
+	x, xOK := parts(a)
+	y, yOK := parts(b)
+	if !xOK || !yOK {
+		return nil, false
+	}
+	joined, err := json.Marshal(append(x, y...))
+	return joined, err == nil
 }
 
 // AgentMessageText follows Codex's plaintext_agent_message_content: encrypted
@@ -1237,6 +1316,9 @@ func responsesToolChoiceToChatToolChoice(raw json.RawMessage, declared map[strin
 		if name == "" {
 			return raw
 		}
+		if namespace := rawString(choice["namespace"]); namespace != "" {
+			name = flattenNamespaceToolName(namespace, name)
+		}
 	default:
 		return nil
 	}
@@ -1545,8 +1627,12 @@ type ChatCompletionsToResponsesStreamState struct {
 	Text      strings.Builder
 	Reasoning strings.Builder
 
-	// Tool-call lifecycle, keyed by the upstream tool_call index.
+	// Tool-call lifecycle uses dense internal slots, independent of sparse or
+	// missing upstream indices. ID/index maps must agree when both are supplied.
 	ToolCalls           map[int]*ChatToolCall
+	toolSlotsByIndex    map[int]int
+	toolSlotsByID       map[string]int
+	toolStreamError     error
 	ToolItemIDs         map[int]string
 	ToolOutputIndex     map[int]int
 	toolArgumentBuffers map[int]*strings.Builder
@@ -1612,6 +1698,9 @@ func (state *ChatCompletionsToResponsesStreamState) ValidateToolCallArguments() 
 	if state == nil {
 		return nil
 	}
+	if state.toolStreamError != nil {
+		return state.toolStreamError
+	}
 	for idx, toolCall := range state.ToolCalls {
 		if toolCall == nil {
 			continue
@@ -1628,6 +1717,57 @@ func (state *ChatCompletionsToResponsesStreamState) ValidateToolCallArguments() 
 		}
 	}
 	return nil
+}
+
+func chatToolCallSlot(state *ChatCompletionsToResponsesStreamState, call ChatToolCall) (int, error) {
+	if state.toolSlotsByID == nil {
+		state.toolSlotsByID = make(map[string]int)
+		state.toolSlotsByIndex = make(map[int]int)
+	}
+	slot := -1
+	if call.Index != nil {
+		if *call.Index < 0 {
+			return 0, fmt.Errorf("negative upstream tool-call index")
+		}
+		if _, known := state.toolSlotsByIndex[*call.Index]; !known && len(state.toolSlotsByIndex) >= 4096 {
+			return 0, fmt.Errorf("too many upstream tool-call indices")
+		}
+		if existing, ok := state.toolSlotsByIndex[*call.Index]; ok {
+			slot = existing
+			if stored := state.ToolCalls[slot]; stored != nil && call.ID != "" && stored.ID != call.ID {
+				if _, known := state.toolSlotsByID[stored.ID]; known {
+					return 0, fmt.Errorf("upstream tool-call index changed identity")
+				}
+			}
+		}
+	}
+	if call.ID != "" {
+		if existing, ok := state.toolSlotsByID[call.ID]; ok {
+			if slot >= 0 && slot != existing {
+				return 0, fmt.Errorf("conflicting upstream tool-call index and ID")
+			}
+			slot = existing
+		}
+	}
+	if call.Index == nil && call.ID == "" {
+		if len(state.ToolCalls) != 1 {
+			return 0, fmt.Errorf("ambiguous upstream tool-call fragment without index or ID")
+		}
+		slot = 0
+	}
+	if slot < 0 {
+		if len(state.ToolCalls) >= 4096 {
+			return 0, fmt.Errorf("too many upstream tool calls")
+		}
+		slot = len(state.ToolCalls)
+	}
+	if call.Index != nil {
+		state.toolSlotsByIndex[*call.Index] = slot
+	}
+	if call.ID != "" {
+		state.toolSlotsByID[call.ID] = slot
+	}
+	return slot, nil
 }
 
 func (state *ChatCompletionsToResponsesStreamState) allocOutputIndex() int {
@@ -1656,6 +1796,9 @@ func ChatCompletionsChunkToResponsesEvents(
 	}
 	if chunk.Usage != nil {
 		state.Usage = ChatUsageToResponsesUsage(chunk.Usage)
+	}
+	if state.toolStreamError != nil {
+		return nil // Continue collecting usage, but never emit corrupted calls.
 	}
 
 	var events []ResponsesStreamEvent
@@ -1692,9 +1835,15 @@ func ChatCompletionsChunkToResponsesEvents(
 			}))
 		}
 		for _, toolCall := range choice.Delta.ToolCalls {
-			idx := 0
-			if toolCall.Index != nil {
-				idx = *toolCall.Index
+			idx, err := chatToolCallSlot(state, toolCall)
+			if err != nil {
+				state.toolStreamError = err
+				state.CompletedSent = true
+				return append(events, chatToResponsesEvent(state, "response.failed", &ResponsesStreamEvent{
+					Response: &ResponsesResponse{ID: state.ResponseID, Object: "response", CreatedAt: state.Created,
+						Model: state.Model, Status: "failed", Output: []ResponsesOutput{}, Usage: state.Usage,
+						Error: &ResponsesError{Code: "invalid_tool_call_stream", Message: err.Error()}},
+				}))
 			}
 			stored, ok := state.ToolCalls[idx]
 			if !ok {
@@ -1796,15 +1945,20 @@ func FinalizeChatCompletionsResponsesStream(state *ChatCompletionsToResponsesStr
 	// Mirrors cc-switch's finalize_tools.
 	events = append(events, closeChatToolItems(state)...)
 
+	// 终止事件名必须与 response.status 一致：被 max_tokens 截断的流以
+	// response.incomplete 收尾（与 Anthropic→Responses 转换器及原生上游一致），
+	// 否则只看事件类型的客户端会把截断当作正常完成。
+	eventType := "response.completed"
 	status := "completed"
 	var incompleteDetails *ResponsesIncompleteDetails
 	if state.FinishReason == "length" {
+		eventType = "response.incomplete"
 		status = "incomplete"
 		incompleteDetails = &ResponsesIncompleteDetails{Reason: "max_output_tokens"}
 	}
 
 	state.CompletedSent = true
-	events = append(events, chatToResponsesEvent(state, "response.completed", &ResponsesStreamEvent{
+	events = append(events, chatToResponsesEvent(state, eventType, &ResponsesStreamEvent{
 		Response: &ResponsesResponse{
 			ID:                state.ResponseID,
 			Object:            "response",
