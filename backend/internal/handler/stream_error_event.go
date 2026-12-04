@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -106,6 +107,23 @@ func responsesFailureRetryHeaders(c *gin.Context) map[string]string {
 		return nil
 	}
 	return map[string]string{"retry-after": value}
+}
+
+// The SSE error envelope must not forward arbitrary or unbounded header data.
+func isSafeRetryAfter(value string) bool {
+	digitsOnly := true
+	for _, char := range value {
+		if char < '0' || char > '9' {
+			digitsOnly = false
+			break
+		}
+	}
+	if digitsOnly {
+		seconds, err := strconv.ParseUint(value, 10, 32)
+		return err == nil && seconds <= uint64((7*24*time.Hour)/time.Second)
+	}
+	retryAt, err := http.ParseTime(value)
+	return err == nil && !retryAt.After(time.Now().Add(7*24*time.Hour))
 }
 
 // inboundIsResponses 判断当前请求是否落在任意 Responses 路由上

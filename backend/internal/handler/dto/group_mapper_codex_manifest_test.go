@@ -20,6 +20,7 @@ func TestGroupMapperRoundTripsCodexModelsManifestConfig(t *testing.T) {
 			FallbackToScheduler:       true,
 			OAuthCacheTTLSeconds:      &fresh,
 			OAuthCacheStaleTTLSeconds: &stale,
+			KeepHiddenAutoModes:       true,
 		},
 	}
 
@@ -32,6 +33,7 @@ func TestGroupMapperRoundTripsCodexModelsManifestConfig(t *testing.T) {
 			FallbackToScheduler       bool    `json:"fallback_to_scheduler"`
 			OAuthCacheTTLSeconds      int     `json:"oauth_cache_ttl_seconds"`
 			OAuthCacheStaleTTLSeconds int     `json:"oauth_cache_stale_ttl_seconds"`
+			KeepHiddenAutoModes       bool    `json:"keep_hidden_auto_modes"`
 		} `json:"codex_models_manifest_config"`
 	}
 	require.NoError(t, json.Unmarshal(adminJSON, &adminEnvelope))
@@ -41,6 +43,7 @@ func TestGroupMapperRoundTripsCodexModelsManifestConfig(t *testing.T) {
 	require.True(t, adminEnvelope.CodexModelsManifestConfig.FallbackToScheduler)
 	require.Equal(t, fresh, adminEnvelope.CodexModelsManifestConfig.OAuthCacheTTLSeconds)
 	require.Equal(t, stale, adminEnvelope.CodexModelsManifestConfig.OAuthCacheStaleTTLSeconds)
+	require.True(t, adminEnvelope.CodexModelsManifestConfig.KeepHiddenAutoModes)
 
 	userJSON, err := json.Marshal(GroupFromService(group))
 	require.NoError(t, err)

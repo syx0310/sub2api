@@ -16,7 +16,7 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-func TestResponsesCapacityRetryAdviceSurvivesCommittedHeartbeat(t *testing.T) {
+func TestResponsesCapacityFailureOmitsRetryAdviceAfterCommittedHeartbeat(t *testing.T) {
 	c, rec := newGinContextForEndpoint(t, "/v1/responses")
 	c.Writer.WriteHeader(http.StatusOK)
 	c.Writer.Flush()
@@ -29,9 +29,27 @@ func TestResponsesCapacityRetryAdviceSurvivesCommittedHeartbeat(t *testing.T) {
 		ResponseHeaders: http.Header{"Retry-After": {"60"}, "Authorization": {"must-not-leak"}},
 	}, true)
 	_, failure := parseResponsesFailedSSE(t, rec.Body.String())
-	require.Equal(t, map[string]any{"retry-after": "60"}, failure["headers"])
+	require.NotContains(t, failure, "headers", "capacity shedding follows the upstream no-Retry-After policy")
+	require.Equal(t, "server_error", failure["code"], "retain the existing exhausted-failover synthetic error mapping")
 	require.Equal(t, http.StatusOK, rec.Code, "already committed HTTP status cannot change")
-	require.Empty(t, rec.Result().Header.Get("Retry-After"), "the hint must reach Codex through the terminal event")
+	require.Empty(t, rec.Result().Header.Get("Retry-After"))
+	require.NotContains(t, rec.Body.String(), "must-not-leak")
+}
+
+func TestResponsesRateLimitRetryAdviceSurvivesCommittedHeartbeat(t *testing.T) {
+	c, rec := newGinContextForEndpoint(t, "/v1/responses")
+	c.Writer.WriteHeader(http.StatusOK)
+	c.Writer.Flush()
+	h := &OpenAIGatewayHandler{}
+	h.handleFailoverExhausted(c, &service.UpstreamFailoverError{
+		StatusCode:      http.StatusTooManyRequests,
+		ResponseBody:    []byte(`{"error":{"code":"rate_limit_exceeded","message":"try later"}}`),
+		ResponseHeaders: http.Header{"Retry-After": {"60"}, "Authorization": {"must-not-leak"}},
+	}, true)
+	_, failure := parseResponsesFailedSSE(t, rec.Body.String())
+	require.Equal(t, map[string]any{"retry-after": "60"}, failure["headers"])
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Empty(t, rec.Result().Header.Get("Retry-After"), "the committed headers cannot carry the later hint")
 	require.NotContains(t, rec.Body.String(), "must-not-leak")
 }
 

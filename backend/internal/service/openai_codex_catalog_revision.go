@@ -29,6 +29,12 @@ type codexCatalogRevisionCache struct {
 	entries map[codexCatalogRevisionKey]codexCatalogRevision
 }
 
+// Bind the connection to immutable IDs, not the caller's mutable key/group.
+type codexCatalogRevisionBinding struct {
+	cache *codexCatalogRevisionCache
+	scope codexCatalogRevisionKey
+}
+
 // Only final, group-filtered catalog revisions enter this bounded hint cache.
 // No bodies, credentials, per-account ETags or upstream I/O are involved.
 func codexCatalogRevisionScope(key *APIKey, version, platform string) (codexCatalogRevisionKey, bool) {
@@ -86,7 +92,13 @@ func (s *OpenAIGatewayService) CachedCodexCatalogRevision(key *APIKey, version, 
 	if s == nil || !ok {
 		return ""
 	}
-	c := &s.codexCatalogRevisions
+	return s.codexCatalogRevisions.lookup(scope)
+}
+
+func (c *codexCatalogRevisionCache) lookup(scope codexCatalogRevisionKey) string {
+	if c == nil {
+		return ""
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	v, exists := c.entries[scope]
@@ -95,6 +107,23 @@ func (s *OpenAIGatewayService) CachedCodexCatalogRevision(key *APIKey, version, 
 		return ""
 	}
 	return v.etag
+}
+
+// BindCodexCatalogRevisionHint keeps the handshake header fixed, while each
+// metadata event reads the latest unexpired final ETag within that same scope.
+// The lookup is bounded local memory only: no database or upstream requests.
+func (s *OpenAIGatewayService) BindCodexCatalogRevisionHint(c *gin.Context, key *APIKey, version, platform string) {
+	if c == nil {
+		return
+	}
+	scope, ok := codexCatalogRevisionScope(key, version, platform)
+	if s == nil || !ok {
+		SetCodexCatalogRevisionHint(c, "")
+		return
+	}
+	binding := codexCatalogRevisionBinding{cache: &s.codexCatalogRevisions, scope: scope}
+	SetCodexCatalogRevisionHint(c, binding.cache.lookup(binding.scope))
+	c.Set(codexCatalogRevisionContextKey, binding)
 }
 
 // Capture once for the HTTP response / downstream WS handshake. A new
@@ -157,7 +186,13 @@ func normalizeCodexCatalogMetadataEvent(c *gin.Context, data []byte) []byte {
 	}
 	etag := ""
 	if c != nil {
-		etag = c.GetString(codexCatalogRevisionContextKey)
+		value, _ := c.Get(codexCatalogRevisionContextKey)
+		switch hint := value.(type) {
+		case codexCatalogRevisionBinding:
+			etag = hint.cache.lookup(hint.scope)
+		case string:
+			etag = hint
+		}
 	}
 	for _, name := range names {
 		updated, err := sjson.DeleteBytes(data, "headers."+name)

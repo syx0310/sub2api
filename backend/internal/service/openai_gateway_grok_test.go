@@ -3622,6 +3622,7 @@ func TestOpenAIWSHTTPBridgeGrok429PersistsRateLimit(t *testing.T) {
 		context.Background(), nil, account, "token",
 		[]byte(`{"type":"response.create","model":"grok-4.3","input":"hi"}`),
 		64, 64, "grok-4.3", "", "", "", "cache-id", 1,
+		nil,
 		func([]byte) error { return nil },
 	)
 
@@ -3665,6 +3666,7 @@ func TestOpenAIWSHTTPBridgeSSEErrorSideEffectsRunOncePerPlatform(t *testing.T) {
 			result, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 				context.Background(), c, account, "sk-test", payload, int64(len(payload)), len(payload),
 				"gpt-5", "", "", "", "", 1,
+				nil,
 				func([]byte) error {
 					writes++
 					return nil
@@ -3696,6 +3698,7 @@ func TestOpenAIWSHTTPBridgeGrokExhaustedSuccessPersistsRateLimit(t *testing.T) {
 		context.Background(), nil, account, "token",
 		[]byte(`{"type":"response.create","model":"grok-4.3","input":"hi"}`),
 		64, 64, "grok-4.3", "", "", "", "cache-id", 1,
+		nil,
 		func([]byte) error { return nil },
 	)
 

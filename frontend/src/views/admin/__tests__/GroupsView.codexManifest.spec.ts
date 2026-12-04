@@ -269,7 +269,10 @@ describe("GroupsView Codex manifest binding", () => {
     await flushPromises();
 
     expect(wrapper.get('[data-testid="codex-manifest-value"]').text()).toBe(
-      JSON.stringify(sourceGroup.codex_models_manifest_config),
+      JSON.stringify({
+        ...sourceGroup.codex_models_manifest_config,
+        keep_hidden_auto_modes: false,
+      }),
     );
 
     await wrapper.get('[data-testid="codex-manifest-enable"]').trigger("click");
@@ -289,6 +292,7 @@ describe("GroupsView Codex manifest binding", () => {
         fallback_to_scheduler: false,
         oauth_cache_ttl_seconds: 30,
         oauth_cache_stale_ttl_seconds: 180,
+        keep_hidden_auto_modes: false,
       }),
     );
 

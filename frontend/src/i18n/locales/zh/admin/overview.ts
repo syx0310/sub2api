@@ -1181,7 +1181,9 @@ export default {
         cacheTTL: '新鲜缓存时长（秒）',
         cacheStaleTTL: '缓存最大可用年龄（秒）',
         cacheHint: '独立于固定账号开关，仅影响本分组从 Codex OAuth 上游获取的目录，不改变本地目录内容或 API Key 上游策略。默认 60 秒内直接返回；60～300 秒返回旧值并后台刷新；达到 300 秒同步拉取。两个时间均从最近一次成功拉取起算，并非累加。均设为 0 可禁用缓存。',
-        invalidCacheTTLs: '缓存时间必须为整数，满足 0 ≤ 新鲜时长 ≤ 最大年龄 ≤ 86400 秒。'
+        invalidCacheTTLs: '缓存时间必须为整数，满足 0 ≤ 新鲜时长 ≤ 最大年龄 ≤ 86400 秒。',
+        keepHiddenAutoModes: '保留上游隐藏的 Codex 自动模式',
+        keepHiddenAutoModesHint: '保留 codex-auto-review 等上游已在模型选择器中隐藏的自动模式，不再移除。Codex 将使用专用审查模型完成自动审批；上游清单没有其他改动时可沿用上游 ETag。默认关闭。'
       },
       compositeRoutes: {
         action: '路由',

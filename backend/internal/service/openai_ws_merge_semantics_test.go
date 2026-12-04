@@ -133,7 +133,7 @@ func TestWSHTTPBridgeIdentityUsesCurrentCanonicalBody(t *testing.T) {
 		}
 		body, err := json.Marshal(map[string]any{"type": "response.create", "model": "gpt-5.1", "input": "hi", "client_metadata": metadata})
 		require.NoError(t, err)
-		_, err = svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "test-token", body, int64(len(body)), len(body), "gpt-5.1", "", "", "", "", turn+1, func([]byte) error { return nil })
+		_, err = svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "test-token", body, int64(len(body)), len(body), "gpt-5.1", "", "", "", "", turn+1, nil, func([]byte) error { return nil })
 		require.NoError(t, err)
 		headers := upstream.lastReq.Header
 		require.Equal(t, thread, headers.Get("thread-id"))
@@ -158,7 +158,7 @@ func TestWSHTTPBridgeInstructionsEchoCountsDeliveredBytes(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
 	body := []byte(`{"type":"response.create","model":"gpt-5.1","input":"hi","instructions":"injected"}`)
 	var frames [][]byte
-	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, passthroughLifecycleAccount(), "test-token", body, int64(len(body)), len(body), "gpt-5.1", "", "", "", "", 1, func(payload []byte) error {
+	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, passthroughLifecycleAccount(), "test-token", body, int64(len(body)), len(body), "gpt-5.1", "", "", "", "", 1, nil, func(payload []byte) error {
 		frames = append(frames, payload)
 		return nil
 	}, captureOpenAIResponsesClientInstructions([]byte(`{"instructions":"original"}`)))

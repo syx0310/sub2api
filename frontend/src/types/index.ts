@@ -689,6 +689,8 @@ export interface CodexModelsManifestConfig {
   fallback_to_scheduler: boolean
   oauth_cache_ttl_seconds?: number
   oauth_cache_stale_ttl_seconds?: number
+  // Keep upstream-hidden Codex automatic modes (codex-auto-*) in the manifest.
+  keep_hidden_auto_modes?: boolean
 }
 
 export type CompositeRouteMatchType = 'exact' | 'prefix'

@@ -26,20 +26,19 @@ type TavilyProvider struct {
 	name       string
 	searchURL  string
 	initErr    error
-	bearerAuth bool
 }
 
 // NewTavilyProvider creates a Tavily Search provider.
 // The caller is responsible for configuring the http.Client with proxy/timeouts.
 func NewTavilyProvider(apiKey string, httpClient *http.Client) *TavilyProvider {
-	return newTavilyProvider(tavilyProviderName, apiKey, tavilySearchEndpoint, false, nil, httpClient)
+	return newTavilyProvider(tavilyProviderName, apiKey, tavilySearchEndpoint, nil, httpClient)
 }
 
 // NewTavilyProviderWithBaseURL creates a Tavily Search provider with an optional
-// Tavily-compatible base URL while preserving official Tavily body api_key auth.
+// Tavily-compatible base URL using the official Bearer authentication contract.
 func NewTavilyProviderWithBaseURL(apiKey, apiBaseURL string, httpClient *http.Client) *TavilyProvider {
 	endpoint, err := tavilySearchURLFromBase(apiBaseURL)
-	return newTavilyProvider(tavilyProviderName, apiKey, endpoint, false, err, httpClient)
+	return newTavilyProvider(tavilyProviderName, apiKey, endpoint, err, httpClient)
 }
 
 // NewTavilyHikariProvider creates a Tavily Search provider targeting a Hikari
@@ -47,10 +46,10 @@ func NewTavilyProviderWithBaseURL(apiKey, apiBaseURL string, httpClient *http.Cl
 // the JSON body.
 func NewTavilyHikariProvider(apiKey, apiBaseURL string, httpClient *http.Client) *TavilyProvider {
 	endpoint, err := tavilyHikariSearchURLFromBase(apiBaseURL)
-	return newTavilyProvider(ProviderTypeTavilyHikari, apiKey, endpoint, true, err, httpClient)
+	return newTavilyProvider(ProviderTypeTavilyHikari, apiKey, endpoint, err, httpClient)
 }
 
-func newTavilyProvider(name, apiKey, searchURL string, bearerAuth bool, initErr error, httpClient *http.Client) *TavilyProvider {
+func newTavilyProvider(name, apiKey, searchURL string, initErr error, httpClient *http.Client) *TavilyProvider {
 	if httpClient == nil {
 		httpClient = http.DefaultClient
 	}
@@ -61,7 +60,6 @@ func newTavilyProvider(name, apiKey, searchURL string, bearerAuth bool, initErr 
 		name:       name,
 		searchURL:  searchURL,
 		initErr:    initErr,
-		bearerAuth: bearerAuth,
 	}
 }
 
@@ -82,9 +80,6 @@ func (t *TavilyProvider) Search(ctx context.Context, req SearchRequest) (*Search
 		MaxResults:  maxResults,
 		SearchDepth: tavilySearchDepthBasic,
 	}
-	if !t.bearerAuth {
-		payload.APIKey = t.apiKey
-	}
 
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
@@ -97,9 +92,7 @@ func (t *TavilyProvider) Search(ctx context.Context, req SearchRequest) (*Search
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
-	if t.bearerAuth {
-		httpReq.Header.Set(tavilyHikariAuthHeaderName, "Bearer "+t.apiKey)
-	}
+	httpReq.Header.Set(tavilyHikariAuthHeaderName, "Bearer "+t.apiKey)
 
 	resp, err := t.httpClient.Do(httpReq)
 	if err != nil {
@@ -200,7 +193,6 @@ func firstNonEmptyString(values ...string) string {
 }
 
 type tavilyRequest struct {
-	APIKey      string `json:"api_key,omitempty"`
 	Query       string `json:"query"`
 	MaxResults  int    `json:"max_results"`
 	SearchDepth string `json:"search_depth"`

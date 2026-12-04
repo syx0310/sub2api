@@ -4820,6 +4820,7 @@ const createCodexManifestDefaults = (): CodexModelsManifestConfig => ({
   fallback_to_scheduler: false,
   oauth_cache_ttl_seconds: 60,
   oauth_cache_stale_ttl_seconds: 300,
+  keep_hidden_auto_modes: false,
 });
 const editCodexManifestConfig = ref<CodexModelsManifestConfig>(createCodexManifestDefaults());
 const editCodexManifestAccountNames = ref<Record<number, string>>({});
@@ -6100,6 +6101,7 @@ const handleEdit = async (group: AdminGroup) => {
     fallback_to_scheduler: savedCodexManifestConfig.fallback_to_scheduler ?? false,
     oauth_cache_ttl_seconds: savedCodexManifestConfig.oauth_cache_ttl_seconds ?? 60,
     oauth_cache_stale_ttl_seconds: savedCodexManifestConfig.oauth_cache_stale_ttl_seconds ?? 300,
+    keep_hidden_auto_modes: savedCodexManifestConfig.keep_hidden_auto_modes ?? false,
   };
   editCodexManifestAccountNames.value = {};
   for (const id of editCodexManifestConfig.value.account_ids) {
@@ -6259,6 +6261,7 @@ const handleUpdateGroup = async () => {
               fallback_to_scheduler: editCodexManifestConfig.value.fallback_to_scheduler,
               oauth_cache_ttl_seconds: editCodexManifestConfig.value.oauth_cache_ttl_seconds ?? 60,
               oauth_cache_stale_ttl_seconds: editCodexManifestConfig.value.oauth_cache_stale_ttl_seconds ?? 300,
+              keep_hidden_auto_modes: editCodexManifestConfig.value.keep_hidden_auto_modes ?? false,
             }
           : createCodexManifestDefaults(),
       supported_model_scopes: normalizeSupportedModelScopesForPlatform(

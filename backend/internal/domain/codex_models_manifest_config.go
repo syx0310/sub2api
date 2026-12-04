@@ -17,4 +17,11 @@ type GroupCodexModelsManifestConfig struct {
 	// explicit (both zero disables caching). Both ages start at the last fetch.
 	OAuthCacheTTLSeconds      *int `json:"oauth_cache_ttl_seconds,omitempty"`
 	OAuthCacheStaleTTLSeconds *int `json:"oauth_cache_stale_ttl_seconds,omitempty"`
+	// KeepHiddenAutoModes keeps Codex automatic modes (codex-auto-*) that the
+	// upstream manifest already hides from the picker, byte-for-byte, instead
+	// of removing them when the group model list does not select them. Codex
+	// then reviews approvals with its dedicated reviewer model, and an
+	// otherwise untouched upstream manifest keeps the upstream ETag. It applies
+	// to manifests fetched from upstream, with or without pinned accounts.
+	KeepHiddenAutoModes bool `json:"keep_hidden_auto_modes,omitempty"`
 }

@@ -33,7 +33,7 @@ func TestManager_BuildProvider_TavilyHikari(t *testing.T) {
 	tavilyProvider, ok := provider.(*TavilyProvider)
 	require.True(t, ok)
 	require.Equal(t, ProviderTypeTavilyHikari, tavilyProvider.Name())
-	require.True(t, tavilyProvider.bearerAuth)
+	require.NoError(t, tavilyProvider.initErr)
 	require.Equal(t, "https://hikari.example.com/api/tavily/search", tavilyProvider.searchURL)
 }
 

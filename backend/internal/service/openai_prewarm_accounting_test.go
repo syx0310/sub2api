@@ -76,7 +76,7 @@ func TestPrewarmHTTPBridgeRejectsWithoutGeneratingAndAcceptsFreshFullInput(t *te
 			var events [][]byte
 			write := func(payload []byte) error { events = append(events, payload); return nil }
 			warmup := []byte(`{"type":"response.create","model":"gpt-6-astra","generate":false,"input":[{"role":"user","content":"keep full context"}]}`)
-			result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, a, "test-token", warmup, int64(len(warmup)), len(warmup), "gpt-6-astra", "", "", "", "", 1, write)
+			result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, a, "test-token", warmup, int64(len(warmup)), len(warmup), "gpt-6-astra", "", "", "", "", 1, nil, write)
 			require.ErrorIs(t, err, errOpenAIWSHTTPBridgePrewarm)
 			require.Nil(t, result)
 			require.Empty(t, upstream.requests, "generate=false must not turn into an HTTP generation")
@@ -86,7 +86,7 @@ func TestPrewarmHTTPBridgeRejectsWithoutGeneratingAndAcceptsFreshFullInput(t *te
 			require.NotEqual(t, "completed", gjson.GetBytes(events[0], "response.status").String())
 			// Native client discards failed prewarm sessions and opens a fresh full request.
 			full := []byte(`{"type":"response.create","model":"gpt-6-astra","input":[{"role":"user","content":"keep full context"}]}`)
-			result, err = svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, a, "test-token", full, int64(len(full)), len(full), "gpt-6-astra", "", "", "", "", 1, write)
+			result, err = svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, a, "test-token", full, int64(len(full)), len(full), "gpt-6-astra", "", "", "", "", 1, nil, write)
 			require.NoError(t, err)
 			require.NotNil(t, result)
 			require.Len(t, upstream.requests, 1)

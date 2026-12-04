@@ -18,8 +18,7 @@ func (h *OpenAIGatewayHandler) validateCodexResponseNegotiation(c *gin.Context) 
 	}
 	if key, ok := middleware2.GetAPIKeyFromContext(c); ok {
 		platform, _ := middleware2.GetForcePlatformFromContext(c)
-		etag := h.gatewayService.CachedCodexCatalogRevision(key, service.CodexCatalogClientVersion(c.Request), platform)
-		service.SetCodexCatalogRevisionHint(c, etag)
+		h.gatewayService.BindCodexCatalogRevisionHint(c, key, service.CodexCatalogClientVersion(c.Request), platform)
 	}
 	return true
 }
