@@ -1,12 +1,13 @@
 # v0.2.27 合并及 Codex 0.173 适配报告
 
-日期：2026-12-04。状态：实现与验证完成，本报告随专用分支的合并提交保存；未合回 main、未 push。
+日期：2026-12-04。状态：实现与验证完成，代码及报告均提交在专用分支；未合回 main、未 push。
 
 ## 1. 范围
 
 - 专用分支：`merge/upstream-v0.2.27-codex173`。
 - 起点为已推送自己的 main：`bb05d0bc6ff92104ecad12e708afe79539ff08a9`。
-- 固定上游 release：v0.2.27 / `bf6ede462a9d8c4a499a45df7340625b80571756`，版本文件同步为 0.2.27；不包含 release 之后的 55 个 main 提交。
+- 固定上游 release：v0.2.27，实际 commit 为 `4f41f253f4422753ce7ba16f7ad7ab5d0bdf05e5`；`bf6ede462a9d8c4a499a45df7340625b80571756` 是 annotated tag 对象，不是 commit。版本文件同步为 0.2.27；不包含 release 之后的 55 个 main 提交。
+- 实现合并提交：`e5c936a27f9b9cbb175d7bc8c2e5ba076b98c3ac`；两个父提交分别是自己的 main 与上述上游实际 commit。
 - 客户端参考：稳定 `rust-v0.173.0`，及已拉取 main `9a02cfab4a2dfc574174b9b4ceff7aa2e6943575`。默认身份用稳定 0.173.0，不用 alpha。
 - 按用户最新修订：不新增安全审查详情脱敏；生成客户端配置启用 workspace-write 网络权限；其他新功能采用上游行为，保留已有 fork 自定义功能。
 - 本轮不合回 main、不 push、不建 PR、不部署、不构建或推送 Docker 镜像，不做真实付费模型请求、充值或自动消费验证。
@@ -125,7 +126,7 @@ govulncheck 使用 v1.8.0 的 binary/symbol 模式，扫描 149 个模块与 Go 
 
 ## 7. 最终状态
 
-- 实现、计划修订和本报告一并留在 `merge/upstream-v0.2.27-codex173` 的合并提交；采用固定上游 tag，未整批合入上游 main。
+- 实现留在 `merge/upstream-v0.2.27-codex173` 的合并提交 `e5c936a27`，报告在后续文档提交中补齐准确的提交标识；采用固定上游 tag，未整批合入上游 main。
 - 解决 27 个文本冲突，并审查了无文本冲突但改变行为的重试、thinking budget、配置模板和审计接线。
 - main / origin/main 保持 `bb05d0bc6`，本轮没有推送或创建 PR。
 - `git diff --check` 通过；前端锁文件只变动 DOMPurify 及其引用，内置价格 JSON 只变动 Gemini 4 Argon/Carbon 条目，既有 GPT 定价未改。

@@ -27,13 +27,15 @@
 
 | 对象 | 本轮核对结果 | 处理方式 |
 |---|---|---|
-| sub2api 最新稳定 release | **v0.2.27**，`bf6ede462a9d8c4a499a45df7340625b80571756`；12 月 2 日 16:35:24 北京时间发布 | 下一轮固定合并目标；tag 内 VERSION 已为 0.2.27 |
+| sub2api 最新稳定 release | **v0.2.27**，commit `4f41f253f4422753ce7ba16f7ad7ab5d0bdf05e5`；12 月 2 日 16:35:24 北京时间发布 | 下一轮固定合并目标；tag 内 VERSION 已为 0.2.27 |
 | sub2api 上游 main | `874e1b337a0d3b2c9c476454909cec1df119e8a7` | release 之后还有 55 个提交，37 个非 merge；不整批混入本轮 |
-| Codex 最新稳定 release | **rust-v0.173.0**，`1920a2494b8717bb64337a9b49a3fac4af586109`；12 月 2 日 10:16:28 北京时间发布 | 默认 UA / Version 从 0.172.0 更新至 0.173.0 |
-| Codex 最新预发布 | rust-v0.175.0-alpha.27，`152b4c2e5b4bf756d234f4f65feec6e79e5abc44` | 只作为前向兼容参考，不作为默认身份 |
+| Codex 最新稳定 release | **rust-v0.173.0**，commit `fcff6f6317b59220fa4a928b10c8f75cc706960d`；12 月 2 日 10:16:28 北京时间发布 | 默认 UA / Version 从 0.172.0 更新至 0.173.0 |
+| Codex 最新预发布 | rust-v0.175.0-alpha.27，commit `03b71bbdd8e8be92d574a8be9499c0a879cf5366` | 只作为前向兼容参考，不作为默认身份 |
 | 本轮 Codex main | `9a02cfab4a2dfc574174b9b4ceff7aa2e6943575` | 参考实际请求结构；不能把 main 的能力说成稳定版已支持 |
 
 发布来源：[sub2api v0.2.27](https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.27)、[Codex 0.173.0](https://github.com/openai/codex/releases/tag/rust-v0.173.0)、[Codex alpha.27](https://github.com/openai/codex/releases/tag/rust-v0.175.0-alpha.27)。按 openai-docs 技能要求，同时核对了[官方更新日志](https://learn.chatgpt.com/docs/changelog)，再用本地客户端实现和测试判断转发语义。
+
+标识说明：上述是解引用后的 commit；对应 annotated tag 对象分别为 `bf6ede462`、`1920a2494`、`152b4c2e5`。合并祖先校验使用 tag 解引用后的提交，不混淆两类 SHA。
 
 建议新分支：`merge/upstream-v0.2.27-codex173`，从上述自己的 main 创建。批准实施后才创建和合并，本轮不提前操作。
 
