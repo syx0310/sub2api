@@ -26,6 +26,33 @@ type openAIResponsesClientInstructions struct {
 	raw string
 }
 
+// syncOpenAIResponsesInstructionsEchoRaw 按已提取的上游 instructions 原始 JSON 对比并登记还原值。
+func syncOpenAIResponsesInstructionsEchoRaw(c *gin.Context, hasInstructions bool, rawValue string) {
+	if c == nil {
+		return
+	}
+	stored, ok := c.Get(openAIResponsesClientInstructionsKey)
+	if !ok {
+		return
+	}
+	client, ok := stored.(openAIResponsesClientInstructions)
+	if !ok {
+		return
+	}
+	upstreamRaw := ""
+	if hasInstructions {
+		upstreamRaw = rawValue
+	}
+	restore := ""
+	if !openAIResponsesInstructionsRawEqual(client.raw, upstreamRaw) {
+		restore = client.raw
+		if restore == "" {
+			restore = "null"
+		}
+	}
+	c.Set(openAIResponsesInstructionsEchoRestoreKey, restore)
+}
+
 // rememberOpenAIResponsesClientInstructions 记录本次转发尝试的客户端原始
 // instructions，并清空还原值，使未登记上游请求体的转发分支不做还原。
 func rememberOpenAIResponsesClientInstructions(c *gin.Context, body []byte) {
@@ -40,8 +67,10 @@ func rememberOpenAIResponsesClientInstructions(c *gin.Context, body []byte) {
 // snapshot with the individual create rather than in the connection's Gin context.
 func captureOpenAIResponsesClientInstructions(body []byte) openAIResponsesClientInstructions {
 	raw := ""
-	if value := gjson.GetBytes(body, "instructions"); value.Exists() {
-		raw = compactOpenAIResponsesInstructionsRaw(value.Raw)
+	if bytes.Contains(body, openAIResponsesInstructionsFieldMarker) || JSONMayEscapePlainASCII(body) {
+		if value := gjson.GetBytes(body, "instructions"); value.Exists() {
+			raw = compactOpenAIResponsesInstructionsRaw(value.Raw)
+		}
 	}
 	return openAIResponsesClientInstructions{raw: raw}
 }
@@ -65,8 +94,10 @@ func syncOpenAIResponsesInstructionsEcho(c *gin.Context, upstreamBody []byte) {
 
 func (client openAIResponsesClientInstructions) restoreValue(upstreamBody []byte) string {
 	upstreamRaw := ""
-	if value := gjson.GetBytes(upstreamBody, "instructions"); value.Exists() {
-		upstreamRaw = value.Raw
+	if bytes.Contains(upstreamBody, openAIResponsesInstructionsFieldMarker) || JSONMayEscapePlainASCII(upstreamBody) {
+		if value := gjson.GetBytes(upstreamBody, "instructions"); value.Exists() {
+			upstreamRaw = value.Raw
+		}
 	}
 	restore := ""
 	if !openAIResponsesInstructionsRawEqual(client.raw, upstreamRaw) {

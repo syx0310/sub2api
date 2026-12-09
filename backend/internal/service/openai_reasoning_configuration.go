@@ -12,8 +12,11 @@ import (
 // Only actual input control items affect effort. A compacted history establishes
 // a new baseline; strings inside user/tool content are never interpreted.
 func lastOpenAIConfigurationEffort(body []byte) (index int, effort string, present bool) {
+	return lastOpenAIConfigurationEffortFromInput(parseRawJSONView(body).Get("input"))
+}
+
+func lastOpenAIConfigurationEffortFromInput(input gjson.Result) (index int, effort string, present bool) {
 	index = -1
-	input := gjson.GetBytes(body, "input")
 	if !input.IsArray() {
 		return
 	}
@@ -31,7 +34,7 @@ func lastOpenAIConfigurationEffort(body []byte) (index int, effort string, prese
 			index, present = int(i.Int()), true
 			effort = ""
 			if field.Type == gjson.String {
-				effort = strings.TrimSpace(field.String())
+				effort = strings.Clone(strings.TrimSpace(field.String()))
 			}
 		}
 		return true

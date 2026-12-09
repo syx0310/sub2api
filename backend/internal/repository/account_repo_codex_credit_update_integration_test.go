@@ -68,7 +68,7 @@ func TestAdminAccountEditPreservesConcurrentCodexCreditExhaustion(t *testing.T) 
 				}
 				return quota.CacheCreditsSnapshot(ctx, account.ID, &service.OpenAIQuotaUsage{FetchedAt: time.Now().Unix(), Credits: &service.OpenAICredits{HasCredits: true}})
 			}}
-			admin := service.NewAdminService(nil, nil, nil, wrapped, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+			admin := service.NewAdminService(nil, nil, nil, wrapped, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 			input := &service.UpdateAccountInput{Name: "edited name"}
 			if fullForm {
 				input.Extra = maps.Clone(account.Extra)

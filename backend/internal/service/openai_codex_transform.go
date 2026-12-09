@@ -1593,6 +1593,17 @@ func filterCodexInputWithOptions(input []any, opts codexInputFilterOptions) []an
 	referenceIDMappings := codexItemReferenceIDMappings(input, opts.PreserveCallIDs)
 	inputItemIDs := codexInputItemIDs(input)
 	inputCallIDs := codexInputCallIDs(input)
+	sealedCallIDs := make(map[string]struct{})
+	for _, raw := range input {
+		m, ok := raw.(map[string]any)
+		if !ok || !isCodexEncryptedToolCallMap(m) {
+			continue
+		}
+		if id, ok := m["call_id"].(string); ok && id != "" {
+			sealedCallIDs[id] = struct{}{}
+			referenceIDMappings[id] = id
+		}
+	}
 	for _, item := range input {
 		m, ok := item.(map[string]any)
 		if !ok {
@@ -1600,6 +1611,12 @@ func filterCodexInputWithOptions(input []any, opts codexInputFilterOptions) []an
 			continue
 		}
 		typ, _ := m["type"].(string)
+		if isCodexEncryptedToolCallMap(m) {
+			// Guardian replays the original call as decryption evidence. IDs and
+			// fields are opaque here; do not synthesize, truncate or rename them.
+			filtered = append(filtered, m)
+			continue
+		}
 		if isCodexExternalContextMap(m) {
 			filtered = append(filtered, m)
 			continue
@@ -1615,6 +1632,9 @@ func filterCodexInputWithOptions(input []any, opts codexInputFilterOptions) []an
 		// 仅修正真正的 tool/function call 标识，避免误改普通 message/reasoning id；
 		// 若 item_reference 指向 legacy call_* 标识，则仅修正该引用本身。
 		fixCallIDPrefix := func(id string) string {
+			if _, sealed := sealedCallIDs[id]; sealed {
+				return id
+			}
 			return normalizeCodexFilterCallID(typ, id, opts.PreserveCallIDs)
 		}
 
@@ -1658,20 +1678,22 @@ func filterCodexInputWithOptions(input []any, opts codexInputFilterOptions) []an
 		}
 
 		if isCodexToolCallItemType(typ) {
-			callID, ok := m["call_id"].(string)
-			if !ok || strings.TrimSpace(callID) == "" {
-				if id, ok := m["id"].(string); ok && strings.TrimSpace(id) != "" {
-					callID = id
-					ensureCopy()
-					newItem["call_id"] = callID
+			if !isCodexExternalMessageOutputMap(m, typ) {
+				callID, ok := m["call_id"].(string)
+				if !ok || strings.TrimSpace(callID) == "" {
+					if id, ok := m["id"].(string); ok && strings.TrimSpace(id) != "" {
+						callID = id
+						ensureCopy()
+						newItem["call_id"] = callID
+					}
 				}
-			}
 
-			if callID != "" {
-				fixedCallID := fixCallIDPrefix(callID)
-				if fixedCallID != callID {
-					ensureCopy()
-					newItem["call_id"] = fixedCallID
+				if callID != "" {
+					fixedCallID := fixCallIDPrefix(callID)
+					if fixedCallID != callID {
+						ensureCopy()
+						newItem["call_id"] = fixedCallID
+					}
 				}
 			}
 		}
@@ -1707,6 +1729,18 @@ func filterCodexInputWithOptions(input []any, opts codexInputFilterOptions) []an
 	return filtered
 }
 
+func isCodexEncryptedToolCallMap(item map[string]any) bool {
+	typ, _ := item["type"].(string)
+	if !isCodexToolCallContextItemType(typ) {
+		return false
+	}
+	if _, present := item["encrypted_function_args"]; present {
+		return true
+	}
+	content, _ := item["encrypted_content"].(string)
+	return content != ""
+}
+
 func sanitizeCodexReasoningInputItem(item map[string]any) (map[string]any, bool) {
 	next := make(map[string]any, len(item))
 	for key, value := range item {
@@ -1723,6 +1757,14 @@ func sanitizeCodexReasoningInputItem(item map[string]any) (map[string]any, bool)
 	}
 
 	return next, true
+}
+
+// isCodexExternalMessageOutputMap 识别 Codex ExternalMessage 形态的 standalone
+// function_call_output，复用本地 native context 的 namespace/name/output 校验。
+// 这类项不是工具调用回执，不能把其 id 提升为 call_id，否则 OAuth 路径的孤儿清理会把它静默丢弃，
+// WSv2 路径也会因伪造出无对应 function_call 的 call_id 触发上游 400。
+func isCodexExternalMessageOutputMap(item map[string]any, typ string) bool {
+	return typ == "function_call_output" && isCodexExternalContextMap(item)
 }
 
 func isCodexToolCallItemType(typ string) bool {

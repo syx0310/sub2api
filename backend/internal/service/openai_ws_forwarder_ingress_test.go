@@ -906,6 +906,12 @@ func TestOpenAIWSRawPayloadHasToolCallOutput(t *testing.T) {
 		payload := []byte(`{"input":[{"type":"input_text","text":"hello"}]}`)
 		require.False(t, openAIWSRawPayloadHasToolCallOutput(payload))
 	})
+
+	t.Run("standalone_named_delegation_output_ignored", func(t *testing.T) {
+		t.Parallel()
+		payload := []byte(`{"input":[{"type":"function_call_output","namespace":"codex_app","name":"create_thread","output":"delegated"}]}`)
+		require.False(t, openAIWSRawPayloadHasToolCallOutput(payload))
+	})
 }
 
 func TestSetOpenAIWSPayloadInputSequence(t *testing.T) {

@@ -88,10 +88,10 @@ func parseUpstreamRetryAfterDelay(headers http.Header, body []byte) (time.Durati
 		)
 	}
 	values = append(values,
-		retryAfterValue{raw: gjson.GetBytes(body, "error.headers.retry-after").String()},
-		retryAfterValue{raw: gjson.GetBytes(body, "response.error.headers.retry-after").String()},
-		retryAfterValue{raw: gjson.GetBytes(body, "error.headers.retry-after-ms").String(), milliseconds: true},
-		retryAfterValue{raw: gjson.GetBytes(body, "response.error.headers.retry-after-ms").String(), milliseconds: true},
+		retryAfterValue{raw: openAIErrorRetryHeader(body, "error.headers", "Retry-After")},
+		retryAfterValue{raw: openAIErrorRetryHeader(body, "response.error.headers", "Retry-After")},
+		retryAfterValue{raw: openAIErrorRetryHeader(body, "error.headers", "Retry-After-Ms"), milliseconds: true},
+		retryAfterValue{raw: openAIErrorRetryHeader(body, "response.error.headers", "Retry-After-Ms"), milliseconds: true},
 	)
 	for _, value := range values {
 		raw := strings.TrimSpace(value.raw)
@@ -100,12 +100,16 @@ func parseUpstreamRetryAfterDelay(headers http.Header, body []byte) (time.Durati
 		}
 		if value.milliseconds {
 			if millis, err := strconv.ParseFloat(raw, 64); err == nil && millis > 0 {
-				return time.Duration(millis * float64(time.Millisecond)), true
+				if delay, ok := openAIRetryDuration(millis, time.Millisecond); ok {
+					return delay, true
+				}
 			}
 			continue
 		}
 		if seconds, err := strconv.ParseFloat(raw, 64); err == nil && seconds > 0 {
-			return time.Duration(seconds * float64(time.Second)), true
+			if delay, ok := openAIRetryDuration(seconds, time.Second); ok {
+				return delay, true
+			}
 		}
 		if resetAt, err := http.ParseTime(raw); err == nil {
 			if delay := time.Until(resetAt); delay > 0 {
@@ -114,6 +118,31 @@ func parseUpstreamRetryAfterDelay(headers http.Header, body []byte) (time.Durati
 		}
 	}
 	return 0, false
+}
+
+func openAIErrorRetryHeader(body []byte, path, name string) string {
+	var value string
+	gjson.GetBytes(body, path).ForEach(func(key, val gjson.Result) bool {
+		if strings.EqualFold(key.String(), name) {
+			if val.IsArray() {
+				val = val.Get("0")
+			}
+			value = val.String()
+			return false
+		}
+		return true
+	})
+	return value
+}
+
+func openAIRetryDuration(value float64, unit time.Duration) (time.Duration, bool) {
+	if value <= 0 || math.IsNaN(value) || math.IsInf(value, 0) {
+		return 0, false
+	}
+	if value >= float64(math.MaxInt64)/float64(unit) {
+		return time.Duration(math.MaxInt64), true
+	}
+	return time.Duration(value * float64(unit)), true
 }
 
 // ceilRetryAfterSeconds converts a recovery duration into whole seconds,

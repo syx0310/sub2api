@@ -796,26 +796,26 @@ func convertResponsesToAnthropicTools(tools []ResponsesTool) ([]AnthropicTool, e
 	var out []AnthropicTool
 	for _, t := range tools {
 		var schema json.RawMessage
-		if t.Type != "web_search" && t.Type != "google_search" && t.Type != "web_search_20250305" {
+		if !strings.HasPrefix(t.Type, "web_search") && t.Type != "google_search" {
 			var err error
 			schema, err = normalizeAnthropicInputSchema(t.Parameters)
 			if err != nil {
 				return nil, fmt.Errorf("tool %q schema cannot be represented faithfully by this Anthropic bridge: %w", t.Name, err)
 			}
 		}
-		switch t.Type {
-		case "web_search", "google_search", "web_search_20250305":
+		switch {
+		case strings.HasPrefix(t.Type, "web_search"), t.Type == "google_search":
 			out = append(out, AnthropicTool{
 				Type: "web_search_20250305",
 				Name: "web_search",
 			})
-		case "function":
+		case t.Type == "function":
 			out = append(out, AnthropicTool{
 				Name:        t.Name,
 				Description: t.Description,
 				InputSchema: schema,
 			})
-		case "custom":
+		case t.Type == "custom":
 			out = append(out, AnthropicTool{
 				Name:        t.Name,
 				Description: t.Description,

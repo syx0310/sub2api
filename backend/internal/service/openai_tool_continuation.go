@@ -196,9 +196,9 @@ func AnalyzeToolContinuationSignals(reqBody map[string]any) ToolContinuationSign
 				signals.HasToolCallContext = true
 			}
 		case isCodexToolCallOutputItemType(itemType):
-			signals.HasFunctionCallOutput = true
 			callID, _ := itemMap["call_id"].(string)
 			callID = strings.TrimSpace(callID)
+			signals.HasFunctionCallOutput = true
 			if callID == "" {
 				signals.HasFunctionCallOutputMissingCallID = true
 				continue
@@ -339,8 +339,8 @@ func AnalyzeToolCallOutputContextCoverageBytes(body []byte) ToolCallOutputContex
 		itemType := item.Get("type").String()
 		switch {
 		case isCodexToolCallOutputItemType(itemType):
-			coverage.HasFunctionCallOutput = true
 			callID := strings.TrimSpace(item.Get("call_id").String())
+			coverage.HasFunctionCallOutput = true
 			if callID == "" {
 				missingCallID = true
 				return

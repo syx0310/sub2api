@@ -1044,6 +1044,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		cancelDial()
 		s.observeCodexCreditHeaders(ctx, account, handshakeHeaders, !account.IsShadow())
 		if err == nil {
+			recordOpenAIWSUpstreamMessageLimit(account.ID, handshakeHeaders, openAIWSMessageLimitIdentity(account))
 			break
 		}
 		var handshakeErr *openAIWSHandshakeError

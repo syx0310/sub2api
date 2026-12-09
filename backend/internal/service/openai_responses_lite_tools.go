@@ -68,7 +68,13 @@ func normalizeOpenAIResponsesLiteTools(reqBody map[string]any) (bool, error) {
 		case "function", "custom", "tool_search":
 			topLevelTools = append(topLevelTools, rawTool)
 		case "namespace":
-			namespaceTools = append(namespaceTools, rawTool)
+			if openAIResponsesDeferredNamespace(tool) {
+				// Guardian deliberately keeps decryption-only declarations here.
+				// Moving them into additional_tools would activate tool access.
+				topLevelTools = append(topLevelTools, rawTool)
+			} else {
+				namespaceTools = append(namespaceTools, rawTool)
+			}
 		case "":
 			return false, fmt.Errorf("responses Lite tool at index %d is missing type", index)
 		default:
@@ -97,6 +103,25 @@ func normalizeOpenAIResponsesLiteTools(reqBody map[string]any) (bool, error) {
 		reqBody["tools"] = topLevelTools
 	}
 	return ensureOpenAIResponsesLiteParallelToolCalls(reqBody, true)
+}
+
+func openAIResponsesDeferredNamespace(tool map[string]any) bool {
+	if tool["defer_loading"] == true {
+		return true
+	}
+	children, ok := tool["tools"].([]any)
+	if !ok {
+		return false
+	}
+	if len(children) == 0 {
+		return true
+	}
+	for _, raw := range children {
+		if child, ok := raw.(map[string]any); ok && child["defer_loading"] == true {
+			return true
+		}
+	}
+	return false
 }
 
 func ensureOpenAIResponsesLiteParallelToolCalls(reqBody map[string]any, changed bool) (bool, error) {

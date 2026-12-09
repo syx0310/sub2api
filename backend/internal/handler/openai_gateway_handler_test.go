@@ -1134,6 +1134,26 @@ func TestOpenAIResponsesWebSocket_FirstMessageTimeoutUsesConfig(t *testing.T) {
 	}, time.Second, 10*time.Millisecond)
 }
 
+func TestOpenAIResponsesWebSocket_AnnouncesClientReadLimit(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	h := newOpenAIHandlerForPreviousResponseIDValidation(t, nil)
+	h.cfg = &config.Config{}
+	h.cfg.Gateway.OpenAIWS.ClientReadLimitBytes = 96 * 1024 * 1024
+	h.cfg.Gateway.OpenAIWS.ClientFirstMessageTimeoutSeconds = 1
+	wsServer := newOpenAIWSHandlerTestServer(t, h, middleware.AuthSubject{UserID: 1, Concurrency: 1})
+	defer wsServer.Close()
+
+	dialCtx, cancelDial := context.WithTimeout(context.Background(), 3*time.Second)
+	clientConn, resp, err := coderws.Dial(dialCtx, "ws"+strings.TrimPrefix(wsServer.URL, "http")+"/openai/v1/responses", nil)
+	cancelDial()
+	require.NoError(t, err)
+	defer func() { _ = clientConn.CloseNow() }()
+
+	require.NotNil(t, resp)
+	require.Equal(t, "100663296", resp.Header.Get("x-codex-websocket-max-message-bytes"))
+}
+
 func TestOpenAIResponsesWebSocket_IngressLeaseReleasedOnEarlyReturn(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	cache := &concurrencyCacheMock{
@@ -2961,26 +2981,19 @@ func TestOpenAIResponsesWebSocket_FailoverPreservesPreviousResponseIDWhenStickyM
 	_, event, err := clientConn.Read(readCtx)
 	cancelRead()
 	require.NoError(t, err)
-	require.Equal(t, "response.completed", gjson.GetBytes(event, "type").String())
-	require.Equal(t, "resp_ws_failover_tool_ok", gjson.GetBytes(event, "response.id").String())
-
-	var firstPayload []byte
+	require.Equal(t, "error", gjson.GetBytes(event, "type").String())
+	require.Equal(t, "previous_response_not_found", gjson.GetBytes(event, "error.code").String())
 	select {
-	case firstPayload = <-firstHitCh:
-	case <-time.After(3 * time.Second):
-		t.Fatal("等待第一个上游收到首帧超时")
+	case <-firstHitCh:
+		t.Fatal("unknown parent must not be tried against an arbitrary account")
+	default:
 	}
-	var secondPayload []byte
 	select {
-	case secondPayload = <-secondHitCh:
-	case <-time.After(3 * time.Second):
-		t.Fatal("等待第二个上游收到重放首帧超时")
+	case <-secondHitCh:
+		t.Fatal("unknown parent must not cross accounts")
+	default:
 	}
-	require.Equal(t, "resp_prev_tool_failover", gjson.GetBytes(firstPayload, "previous_response_id").String(), "代理不能把增量请求误当成完整历史并删除 previous_response_id")
-	require.Equal(t, "resp_prev_tool_failover", gjson.GetBytes(secondPayload, "previous_response_id").String(), "跨账号 failover 必须原样重放客户端请求；状态不可用时由客户端重连并发送完整历史")
-	require.Equal(t, "function_call", gjson.GetBytes(secondPayload, "input.0.type").String())
-	require.Equal(t, "function_call_output", gjson.GetBytes(secondPayload, "input.1.type").String())
-	require.Equal(t, []int64{int64(9912)}, accountRepo.rateLimitedIDs)
+	require.Empty(t, accountRepo.rateLimitedIDs)
 }
 
 func TestOpenAIResponsesWebSocket_FirstOutputTimeoutWithoutDownstreamReusesClientForOneFailover(t *testing.T) {

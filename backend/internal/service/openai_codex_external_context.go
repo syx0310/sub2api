@@ -26,6 +26,9 @@ func isCodexExternalContextItem(item gjson.Result) bool {
 	if item.Get("type").String() != "function_call_output" {
 		return false
 	}
+	if hasDuplicateJSONObjectKeys(item) {
+		return false
+	}
 	callID := item.Get("call_id")
 	if callID.Exists() && (callID.Type != gjson.String || strings.TrimSpace(callID.String()) != "") {
 		return false
@@ -80,6 +83,15 @@ func isCodexExternalContextMap(item map[string]any) bool {
 // an empty text value. It is data, never a tool declaration or authorization.
 // Keep the older page snapshot adapter separate; no generic text rewriting.
 func isCodexNativeContextName(namespace, name string) bool {
+	// v0.2.28 also carries Codex App's standalone delegation/update inputs.
+	// These are context, not tool receipts: never manufacture a call_id for them.
+	if namespace == "codex_app" {
+		switch name {
+		case "create_thread", "send_message_to_thread", "automation_update":
+			return true
+		}
+		return false
+	}
 	return namespace == "agent" && name != "" && len(name) <= 256 &&
 		strings.TrimSpace(name) == name && strings.IndexFunc(name, unicode.IsControl) < 0 &&
 		!strings.HasPrefix(name, "codex_apps_")
@@ -194,6 +206,9 @@ func hasOpenAIProtectedEncryptedContextInput(body []byte) bool {
 	}
 	input := gjson.GetBytes(body, "input")
 	protected := func(item gjson.Result) bool {
+		if isOpenAIEncryptedToolCallItem(item) {
+			return true
+		}
 		return item.Get("type").String() == "function_call_output" &&
 			(isCodexEncryptedHookOutput(item.Get("namespace").String(), item.Get("name").String(), item.Get("output")) ||
 				isCodexGuardianReply(item.Get("namespace").String(), item.Get("name").String(), item.Get("output")))

@@ -3,6 +3,7 @@ package service
 import (
 	"strings"
 
+	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -14,6 +15,18 @@ type OpenAIResponsesRequestSemantics struct {
 	Kind               string
 	Prewarm            bool
 	NativeCompactionV2 bool
+}
+
+func markOpenAIEmptyCompletionSemantics(c *gin.Context, body []byte) {
+	if c == nil {
+		return
+	}
+	semantic := ClassifyOpenAIResponsesRequest(body)
+	c.Set("openai_non_generation_completion", semantic.Prewarm || semantic.Kind == "compaction" || semantic.Kind == "memory")
+}
+
+func openAIEmptyCompletionCanFailover(c *gin.Context) bool {
+	return c == nil || (!c.GetBool("openai_non_generation_completion") && !isExplicitOpenAICompactContext(c))
 }
 
 func ClassifyOpenAIResponsesRequest(body []byte) OpenAIResponsesRequestSemantics {
