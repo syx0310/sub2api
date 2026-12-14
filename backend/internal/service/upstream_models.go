@@ -41,6 +41,7 @@ type UpstreamModelMetadata struct {
 	DefaultReasoningLevel    string                     `json:"default_reasoning_level,omitempty"`
 	SupportedReasoningLevels []string                   `json:"supported_reasoning_levels,omitempty"`
 	InputModalities          []string                   `json:"input_modalities,omitempty"`
+	InputModalitiesDeclared  bool                       `json:"input_modalities_declared,omitempty"`
 	ContextWindow            int64                      `json:"context_window,omitempty"`
 	MaxContextWindow         int64                      `json:"max_context_window,omitempty"`
 	MaxOutputTokens          int64                      `json:"max_output_tokens,omitempty"`
@@ -546,6 +547,7 @@ func upstreamModelMetadataIsUseful(metadata UpstreamModelMetadata) bool {
 		metadata.Reasoning != nil ||
 		len(metadata.SupportedReasoningLevels) > 0 ||
 		len(metadata.InputModalities) > 0 ||
+		metadata.InputModalitiesDeclared ||
 		len(metadata.CodexToolCapabilities) > 0 ||
 		metadata.ContextWindow > 0 ||
 		metadata.MaxContextWindow > 0 ||
@@ -626,8 +628,9 @@ func mergeUpstreamModelMetadata(primary, fallback UpstreamModelMetadata) (Upstre
 		merged.SupportedReasoningLevels = append([]string(nil), fallback.SupportedReasoningLevels...)
 		changed = true
 	}
-	if len(merged.InputModalities) == 0 && len(fallback.InputModalities) > 0 {
+	if !merged.InputModalitiesDeclared && len(merged.InputModalities) == 0 && len(fallback.InputModalities) > 0 {
 		merged.InputModalities = append([]string(nil), fallback.InputModalities...)
+		merged.InputModalitiesDeclared = fallback.InputModalitiesDeclared
 		changed = true
 	}
 	if merged.ContextWindow <= 0 && fallback.ContextWindow > 0 {
@@ -1648,6 +1651,17 @@ func extractUpstreamModelCatalog(body []byte, grok bool) ([]string, map[string]U
 		entry := upstreamMetadataFromCapabilityEntry(modelID, capability)
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &fields); err == nil {
+			_, entry.InputModalitiesDeclared = fields["input_modalities"]
+			if entry.InputModalitiesDeclared {
+				// An explicitly empty primary field must not borrow a positive
+				// nested modalities fallback before the snapshot is persisted.
+				entry.InputModalities = normalizeCodexInputModalities(capability.InputModalities)
+			} else {
+				var modalities map[string]json.RawMessage
+				if json.Unmarshal(fields["modalities"], &modalities) == nil {
+					_, entry.InputModalitiesDeclared = modalities["input"]
+				}
+			}
 			entry.CodexToolCapabilities = make(map[string]json.RawMessage)
 			applyCodexToolCapabilities(entry.CodexToolCapabilities, fields, true)
 		}
@@ -1830,7 +1844,7 @@ func normalizeReasoningLevel(level string) string {
 		return "none"
 	case "extra-high", "extra_high":
 		return "xhigh"
-	case "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra":
+	case "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent":
 		return level
 	default:
 		return ""

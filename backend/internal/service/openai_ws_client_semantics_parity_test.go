@@ -20,7 +20,7 @@ import (
 // Both executors speak the real WS codec to a local upstream. Compare actual
 // dispatched frames, not just helper output or a synthetic relay state machine.
 func TestOpenAIWSClientSemanticsCtxPoolPassthroughParity(t *testing.T) {
-	for _, model := range []string{"gpt-6-astra", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-5.5"} {
+	for _, model := range []string{"gpt-6-astra", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra", "gpt-5.5"} {
 		for _, lite := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/lite=%v", model, lite), func(t *testing.T) { testOpenAIWSClientSemanticsParity(t, lite, model) })
 		}

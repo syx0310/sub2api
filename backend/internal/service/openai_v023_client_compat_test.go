@@ -142,8 +142,8 @@ func TestGPT62LiveVisionCapabilitiesDoNotGainDefaults(t *testing.T) {
 	}
 }
 
-func TestGPT62OfflineDefaultPriorityMatchesStableClient(t *testing.T) {
-	models := []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna"}
+func TestGPT6OfflineDefaultPriorityMatchesClientCatalog(t *testing.T) {
+	models := []string{"gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna"}
 	body, err := BuildCodexModelsManifest(models)
 	require.NoError(t, err)
 	for i, model := range models {

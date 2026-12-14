@@ -37,10 +37,10 @@ func normalizeKnownOpenAICodexModel(model string) string {
 			return mapped
 		}
 	}
-	// Adopt upstream's 6.1 Sol effort aliases and the two 6.2 presets. Keep
+	// Adopt upstream's 6.1 Sol effort aliases and the 6.2 / 6.3 presets. Keep
 	// older families' exact-ID boundary (e.g. gpt-6-sol-max stays unknown).
 	// Never infer date/pro variants or a different model's price card.
-	if dash := strings.LastIndexByte(normalized, '-'); dash > 0 && (openai.IsGPT62ModelSpelling(normalized[:dash]) || normalized[:dash] == openai.GPT61SolModelID) {
+	if dash := strings.LastIndexByte(normalized, '-'); dash > 0 && (openai.IsGPT62ModelSpelling(normalized[:dash]) || openai.IsGPT63AstraModelSpelling(normalized[:dash]) || normalized[:dash] == openai.GPT61SolModelID) {
 		switch normalized[dash+1:] {
 		case "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra":
 			return normalized[:dash]

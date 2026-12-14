@@ -127,6 +127,8 @@ func TestForwardOpenAIWSV2_KeepsOutboundAndObservedServiceTiersSeparate(t *testi
 		{name: "sol62_stream", model: "gpt-6.2-sol", requestTier: "fast", stream: true},
 		{name: "astra62_nonstream", model: "gpt-6.2-astra", requestTier: "priority", stream: false},
 		{name: "astra62_stream", model: "gpt-6.2-astra", requestTier: "fast", stream: true},
+		{name: "astra63_nonstream", model: "gpt-6.3-astra", requestTier: "priority", stream: false},
+		{name: "astra63_stream", model: "gpt-6.3-astra", requestTier: "fast", stream: true},
 	}
 
 	for _, tc := range cases {

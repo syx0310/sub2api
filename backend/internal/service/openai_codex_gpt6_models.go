@@ -45,6 +45,7 @@ func configuredGPT6StandardModelDescriptor(modelID string) (configuredCodexModel
 		for modelID, raw := range map[string][]byte{
 			openai.GPT62SolModelID:   openai.CodexGPT62SolMetadata,
 			openai.GPT62AstraModelID: openai.CodexGPT62AstraMetadata,
+			openai.GPT63AstraModelID: openai.CodexGPT63AstraMetadata,
 		} {
 			var model configuredCodexModelDescriptor
 			if err := json.Unmarshal(raw, &model); err != nil {
@@ -59,24 +60,26 @@ func configuredGPT6StandardModelDescriptor(modelID string) (configuredCodexModel
 }
 
 // Keep the historical instruction/descriptor snapshots intact while matching
-// rust-v0.171.0's picker order. This is only an offline default: live priority
+// Codex's 2026-12-11 picker order. This is only an offline default: live priority
 // and explicit client model selections remain authoritative.
 func withCurrentCodexGPT6Priority(descriptor configuredCodexModelDescriptor) configuredCodexModelDescriptor {
 	switch canonicalizeOpenAIModelAliasSpelling(descriptor.Slug) {
-	case openai.GPT62SolModelID:
+	case openai.GPT63AstraModelID:
 		descriptor.Priority = 1
-	case openai.GPT62AstraModelID:
+	case openai.GPT62SolModelID:
 		descriptor.Priority = 2
-	case openai.GPT61TerraModelID:
+	case openai.GPT62AstraModelID:
 		descriptor.Priority = 3
-	case openai.GPT61SolModelID:
+	case openai.GPT61TerraModelID:
 		descriptor.Priority = 4
-	case openai.GPT6AstraModelID:
+	case openai.GPT61SolModelID:
 		descriptor.Priority = 5
-	case openai.GPT6SolModelID:
+	case openai.GPT6AstraModelID:
 		descriptor.Priority = 6
-	case openai.GPT6LunaModelID:
+	case openai.GPT6SolModelID:
 		descriptor.Priority = 7
+	case openai.GPT6LunaModelID:
+		descriptor.Priority = 8
 	}
 	return descriptor
 }

@@ -280,6 +280,7 @@ func groupCodexModelMetadata(
 	candidates := make([]UpstreamModelMetadata, 0)
 	missingMetadata := false
 	audioInput := true
+	persistentUnsupported := false
 	for i := range accounts {
 		account := &accounts[i]
 		if !codexAccountServesPlatformModel(account, platform, modelID) {
@@ -304,6 +305,8 @@ func groupCodexModelMetadata(
 			publicAlias = true
 		}
 		metadata, ok := account.GetUpstreamModelMetadata(lookupModel)
+		persistentUnsupported = persistentUnsupported ||
+			(openai.IsGPT63AstraModelSpelling(lookupModel) && !account.IsOpenAIOAuthLike())
 		audioInput = audioInput && accountCodexModelSupportsAudioInput(account, lookupModel, metadata.InputModalities)
 		if !ok {
 			if explicitTargetsConflict {
@@ -331,6 +334,7 @@ func groupCodexModelMetadata(
 		metadata.Description = configuredCodexCustomDescription
 	}
 	metadata.audioInput = audioInput
+	metadata.persistentUnsupported = persistentUnsupported
 	return metadata, true
 }
 
@@ -341,9 +345,24 @@ func accountCodexModelSupportsAudioInput(account *Account, modelID string, modal
 	if resolveUpstreamProtocol(account, APIProtocolResponses, modelID, nil) != APIProtocolResponses {
 		return false
 	}
-	// Neither a model name nor OAuth credentials establish audio support.
-	// Missing/empty account discovery remains a lack of evidence.
-	return !isCodexSparkModel(modelID) && stringSliceContains(modalities, "audio")
+	if isCodexSparkModel(modelID) {
+		return false
+	}
+	if modalities != nil {
+		return stringSliceContains(modalities, "audio")
+	}
+	// Only the new published official-API default needs a persisted-denial
+	// check. Do not decode the account snapshot again for every other model.
+	if !account.IsOpenAIApiKey() || !openai.IsGPT63AstraModelSpelling(modelID) ||
+		!isOfficialOpenAIModelsBaseURL(account.GetOpenAIBaseURL()) {
+		return false
+	}
+	if snapshot, ok := account.GetUpstreamModelMetadata(modelID); ok && snapshot.InputModalitiesDeclared {
+		return stringSliceContains(snapshot.InputModalities, "audio")
+	}
+	// GPT-6.3 Astra publishes audio for the official Responses API. OAuth
+	// rollouts and compatible providers still require account discovery.
+	return true
 }
 
 func codexExplicitModelTargetsConflict(accounts []Account, modelID string) bool {

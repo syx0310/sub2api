@@ -13,13 +13,14 @@ const (
 	GPT61TerraModelID = "gpt-6.1-terra"
 	GPT62SolModelID   = "gpt-6.2-sol"
 	GPT62AstraModelID = "gpt-6.2-astra"
+	GPT63AstraModelID = "gpt-6.3-astra"
 	GPT6LunaModelID   = "gpt-6-luna"
 )
 
 // IsGPT6Model recognizes published IDs only, not speculative aliases or snapshots.
 func IsGPT6Model(model string) bool {
 	switch CanonicalizeOpenAIModelAliasSpelling(model) {
-	case GPT6AstraModelID, GPT6SolModelID, GPT61SolModelID, GPT61TerraModelID, GPT62SolModelID, GPT62AstraModelID, GPT6LunaModelID:
+	case GPT6AstraModelID, GPT6SolModelID, GPT61SolModelID, GPT61TerraModelID, GPT62SolModelID, GPT62AstraModelID, GPT63AstraModelID, GPT6LunaModelID:
 		return true
 	default:
 		return false
@@ -47,6 +48,7 @@ var DefaultModels = []Model{
 	{ID: GPT61TerraModelID, Object: "model", Created: 1792972800, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.1 Terra"},
 	{ID: GPT62SolModelID, Object: "model", Created: 1794873600, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.2 Sol"},
 	{ID: GPT62AstraModelID, Object: "model", Created: 1794873600, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.2 Astra"},
+	{ID: GPT63AstraModelID, Object: "model", Created: 1796947200, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.3 Astra"},
 	{ID: GPT6SolModelID, Object: "model", Created: 1790035200, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6 Sol"},
 	{ID: GPT6LunaModelID, Object: "model", Created: 1790035200, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6 Luna"},
 	{ID: "gpt-5.5", Object: "model", Created: 1776873600, OwnedBy: "openai", Type: "model", DisplayName: "GPT-5.5"},
@@ -127,6 +129,12 @@ var CodexGPT62SolMetadata []byte
 
 //go:embed codex_gpt62_astra.json
 var CodexGPT62AstraMetadata []byte
+
+// CodexGPT63AstraMetadata is the official Codex descriptor at b464174278ea58d5d216a25f70581f97eef7d6b1.
+// It is catalog metadata only, never the server's default request instructions.
+//
+//go:embed codex_gpt63_astra.json
+var CodexGPT63AstraMetadata []byte
 
 // latestCodexInstructions 返回当前已知最新版本的 Codex base instructions，
 // 当前为 GPT-5.5；若 5.5 prompt 意外为空则回退到 DefaultInstructions 保证非空。
@@ -219,7 +227,12 @@ func IsGPT6SolOrLunaModelSpelling(model string) bool {
 // IsGPT6StandardModelSpelling groups published lower-cost GPT-6 price cards.
 // It does not imply identical reasoning, endpoint or subscription capabilities.
 func IsGPT6StandardModelSpelling(model string) bool {
-	return IsGPT6SolOrLunaModelSpelling(model) || IsGPT61TerraModelSpelling(model) || IsGPT62ModelSpelling(model)
+	return IsGPT6SolOrLunaModelSpelling(model) || IsGPT61TerraModelSpelling(model) || IsGPT62ModelSpelling(model) || IsGPT63AstraModelSpelling(model)
+}
+
+// IsGPT63AstraModelSpelling recognizes only the released ID, not inferred variants.
+func IsGPT63AstraModelSpelling(model string) bool {
+	return CanonicalizeOpenAIModelAliasSpelling(model) == GPT63AstraModelID
 }
 
 // IsGPT62ModelSpelling recognizes the two released IDs, not inferred variants.

@@ -346,7 +346,7 @@ func openAIConfiguredAndObservedCodexModelIDsForGroup(accounts []Account, group 
 		seen[modelID] = struct{}{}
 	}
 	now := time.Now()
-	for _, modelID := range []string{openai.GPT6AstraModelID, openai.GPT6SolModelID, openai.GPT61SolModelID, openai.GPT61TerraModelID, openai.GPT62SolModelID, openai.GPT62AstraModelID, openai.GPT6LunaModelID} {
+	for _, modelID := range []string{openai.GPT6AstraModelID, openai.GPT6SolModelID, openai.GPT61SolModelID, openai.GPT61TerraModelID, openai.GPT62SolModelID, openai.GPT62AstraModelID, openai.GPT63AstraModelID, openai.GPT6LunaModelID} {
 		if group != nil && !group.ModelAllowlist.Allows(modelID) {
 			continue
 		}
@@ -519,6 +519,7 @@ func configuredGPT6AstraModelDescriptor() configuredCodexModelDescriptor {
 type codexModelMetadataOverride struct {
 	UpstreamModelMetadata
 	audioInput              bool
+	persistentUnsupported   bool
 	reasoningConflict       bool
 	inputModalitiesConflict bool
 }
@@ -738,11 +739,14 @@ func configuredCodexGPTReasoningLevels(modelID string) []configuredCodexReasonin
 			Description: "Maximum reasoning depth for complex tasks",
 		})
 	}
-	if isOpenAIGPT6AstraModel(modelID) || openai.IsGPT62ModelSpelling(modelID) || normalized == openai.GPT6SolModelID || normalized == openai.GPT61SolModelID || normalized == openai.GPT61TerraModelID || normalized == "gpt-5.6-sol" || normalized == "gpt-5.6-terra" {
+	if isOpenAIGPT6AstraModel(modelID) || openai.IsGPT62ModelSpelling(modelID) || openai.IsGPT63AstraModelSpelling(modelID) || normalized == openai.GPT6SolModelID || normalized == openai.GPT61SolModelID || normalized == openai.GPT61TerraModelID || normalized == "gpt-5.6-sol" || normalized == "gpt-5.6-terra" {
 		levels = append(levels, configuredCodexReasoningLevel{
 			Effort:      "ultra",
 			Description: "Maximum reasoning with automatic task delegation",
 		})
+	}
+	if openai.IsGPT63AstraModelSpelling(modelID) {
+		levels = append(levels, configuredCodexReasoningLevel{Effort: "persistent", Description: "Keep working on long-running tasks"})
 	}
 	return levels
 }
@@ -1058,6 +1062,16 @@ func buildCodexModelsManifest(
 			descriptor.InputModalities = []string{"text", "image"}
 		}
 		descriptor.InputModalities = codexAudioInputModalities(descriptor.InputModalities, modelMetadata[modelID].audioInput)
+		if modelMetadata[modelID].persistentUnsupported {
+			descriptor.SupportedReasoningLevels = withoutCodexPersistentPreset(descriptor.SupportedReasoningLevels)
+			if descriptor.DefaultReasoningLevel != nil && *descriptor.DefaultReasoningLevel == "persistent" {
+				descriptor.DefaultReasoningLevel = nil
+				if len(descriptor.SupportedReasoningLevels) > 0 {
+					level := descriptor.SupportedReasoningLevels[0].Effort
+					descriptor.DefaultReasoningLevel = &level
+				}
+			}
+		}
 		if metadataModelID != modelID {
 			descriptor.DisplayName = modelID
 			descriptor.Description = configuredCodexCustomDescription
@@ -2296,6 +2310,7 @@ var apiKeyCodexModelsWithoutResponsesLite = map[string]struct{}{
 	"gpt-6.1-terra": {},
 	"gpt-6.2-sol":   {},
 	"gpt-6.2-astra": {},
+	"gpt-6.3-astra": {},
 	"gpt-6-luna":    {},
 	"gpt-5.6-sol":   {},
 	"gpt-5.6-terra": {},
@@ -2336,11 +2351,15 @@ func adjustAPIKeyCodexModelsManifest(body []byte, account *Account) ([]byte, err
 		if _, targeted := apiKeyCodexModelsWithoutResponsesLite[target]; !targeted {
 			continue
 		}
+		modelChanged := restrictGPT63APIReasoningPresets(model, target)
 		var useResponsesLite bool
-		if err := json.Unmarshal(model["use_responses_lite"], &useResponsesLite); err != nil || !useResponsesLite {
+		if json.Unmarshal(model["use_responses_lite"], &useResponsesLite) == nil && useResponsesLite {
+			model["use_responses_lite"] = json.RawMessage("false")
+			modelChanged = true
+		}
+		if !modelChanged {
 			continue
 		}
-		model["use_responses_lite"] = json.RawMessage("false")
 		adjusted, err := json.Marshal(model)
 		if err != nil {
 			return nil, fmt.Errorf("encode model %q: %w", slug, err)
@@ -2423,9 +2442,12 @@ func convertOpenAIModelListToCodexManifestForAccount(body []byte, account *Accou
 			synced, _ := account.GetUpstreamModelMetadata(capabilityModel)
 			modalities = synced.InputModalities
 		}
+		if hasModalities || modalities != nil {
+			modalities = normalizeCodexInputModalities(modalities)
+		}
 		modelMetadata[id] = codexModelMetadataOverride{
 			UpstreamModelMetadata: UpstreamModelMetadata{CodexToolCapabilities: capabilities},
-			audioInput:            accountCodexModelSupportsAudioInput(account, capabilityModel, normalizeCodexInputModalities(modalities)),
+			audioInput:            accountCodexModelSupportsAudioInput(account, capabilityModel, modalities),
 		}
 	}
 	if len(modelIDs) == 0 {
@@ -2757,7 +2779,8 @@ func completeAPIKeyCodexModelsManifestMetadata(body []byte, completeAll bool, ac
 			descriptor.DisplayName = slug
 			descriptor.Description = configuredCodexCustomDescription
 		}
-		// Native audio must be established by the account, not an offline descriptor.
+		// Native audio comes from account discovery or a published official API
+		// capability, never a model-name guess for compatible providers.
 		descriptor.InputModalities = codexAudioInputModalities(descriptor.InputModalities, false)
 		descriptor.SupportsSearchTool = shouldForwardOpenAIResponsesViaRawChatCompletions(account)
 		if accountCodexModelSupportsImageInput(account, capabilityModel) {
@@ -2767,6 +2790,19 @@ func completeAPIKeyCodexModelsManifestMetadata(body []byte, completeAll bool, ac
 			descriptor.InputModalities = []string{"text", "image"}
 			descriptor.SupportsImageDetailOriginal = true
 		}
+		var declaredModalities []string
+		if raw, exists := model["input_modalities"]; exists {
+			declaredModalities = []string{}
+			_ = json.Unmarshal(raw, &declaredModalities)
+			if declaredModalities == nil {
+				declaredModalities = []string{}
+			}
+		} else if account != nil {
+			metadata, _ := account.GetUpstreamModelMetadata(capabilityModel)
+			declaredModalities = metadata.InputModalities
+		}
+		descriptor.InputModalities = codexAudioInputModalities(descriptor.InputModalities,
+			accountCodexModelSupportsAudioInput(account, capabilityModel, declaredModalities))
 		defaultBody, err := json.Marshal(descriptor)
 		if err != nil {
 			return nil, fmt.Errorf("encode default model %q: %w", slug, err)
@@ -2786,7 +2822,7 @@ func completeAPIKeyCodexModelsManifestMetadata(body []byte, completeAll bool, ac
 			modelChanged = merged || modelChanged
 		}
 		if forceOfficialImage {
-			modalities, err := json.Marshal([]string{"text", "image"})
+			modalities, err := json.Marshal(descriptor.InputModalities)
 			if err != nil {
 				return nil, fmt.Errorf("encode input modalities for model %q: %w", slug, err)
 			}

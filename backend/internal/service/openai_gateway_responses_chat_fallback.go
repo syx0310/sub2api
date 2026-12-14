@@ -60,7 +60,8 @@ func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletions(
 		writeOpenAIResponsesFallbackError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
 	}
-	needsNative := hasNativeCodexChatIncompatibleInput(body) || gjson.GetBytes(body, "tool_choice.type").String() == "allowed_tools"
+	needsNative := hasNativeCodexChatIncompatibleInput(body) || gjson.GetBytes(body, "tool_choice.type").String() == "allowed_tools" ||
+		(openai.IsGPT63AstraModelSpelling(upstreamModel) && hasGPT63ResponsesOnlyFeatures(body))
 	if needsNative || (isOfficialOpenAICodexAccount(account) && isOpenAIGPT6Model(upstreamModel) && len(effectiveTools) > 0) {
 		err := fmt.Errorf("%s requires Responses for tool calls or native context; a Responses-capable account is required, but this account only supports Chat Completions", upstreamModel)
 		// A managed gateway can select another account. Do not commit an error or
@@ -98,7 +99,7 @@ func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletions(
 	}
 
 	chatReq.Model = upstreamModel
-	if openai.IsGPT62ModelSpelling(upstreamModel) {
+	if openai.IsGPT62ModelSpelling(upstreamModel) || openai.IsGPT63AstraModelSpelling(upstreamModel) {
 		chatReq.Temperature = nil
 		chatReq.TopP = nil
 	}

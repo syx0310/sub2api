@@ -733,7 +733,7 @@ describe('UseKeyModal', () => {
     }
     expect(models['gpt-5.6'].name).toBe('GPT-5.6 (Sol)')
     expect(models).not.toHaveProperty('gpt-6')
-    for (const [id, name] of [['gpt-6-sol', 'GPT-6 Sol'], ['gpt-6.1-sol', 'GPT-6.1 Sol'], ['gpt-6.1-terra', 'GPT-6.1 Terra'], ['gpt-6-luna', 'GPT-6 Luna']]) {
+    for (const [id, name] of [['gpt-6.3-astra', 'GPT-6.3 Astra'], ['gpt-6-sol', 'GPT-6 Sol'], ['gpt-6.1-sol', 'GPT-6.1 Sol'], ['gpt-6.1-terra', 'GPT-6.1 Terra'], ['gpt-6-luna', 'GPT-6 Luna']]) {
       expect(models[id!]).toEqual({
         name,
         limit: { context: 1050000, output: 128000 },

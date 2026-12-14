@@ -17,6 +17,7 @@ var codexModelMap = map[string]string{
 	"gpt-6.1-terra":        "gpt-6.1-terra",
 	"gpt-6.2-sol":          "gpt-6.2-sol",
 	"gpt-6.2-astra":        "gpt-6.2-astra",
+	"gpt-6.3-astra":        "gpt-6.3-astra",
 	"gpt-6-luna":           "gpt-6-luna",
 	"gpt-5.6-sol":          "gpt-5.6-sol",
 	"gpt-5.6-terra":        "gpt-5.6-terra",
@@ -1523,6 +1524,9 @@ func filterCodexInput(input []any, preserveReferences bool) []any {
 }
 
 func normalizeCodexFilterCallID(itemType, id string, preserve bool) string {
+	if isOpenAIVideoHistoryItemType(itemType) {
+		return id // Native video call IDs are opaque, not function-call IDs.
+	}
 	if preserve && len(id) <= codexCallIDMaxLength {
 		return id
 	}
@@ -1677,7 +1681,7 @@ func filterCodexInputWithOptions(input []any, opts codexInputFilterOptions) []an
 			copied = true
 		}
 
-		if isCodexToolCallItemType(typ) {
+		if isCodexToolCallItemType(typ) && !isOpenAIVideoHistoryItemType(typ) {
 			if !isCodexExternalMessageOutputMap(m, typ) {
 				callID, ok := m["call_id"].(string)
 				if !ok || strings.TrimSpace(callID) == "" {
@@ -1768,6 +1772,9 @@ func isCodexExternalMessageOutputMap(item map[string]any, typ string) bool {
 }
 
 func isCodexToolCallItemType(typ string) bool {
+	if isOpenAIVideoHistoryItemType(typ) {
+		return true
+	}
 	switch typ {
 	case "function_call",
 		"tool_call",

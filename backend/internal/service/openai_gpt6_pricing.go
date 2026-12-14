@@ -41,6 +41,8 @@ func openAIUltrafastMultiplierAt(model string, pricingAt time.Time) float64 {
 var openAIGPT6StandardFallbackPricing = map[string]*LiteLLMModelPricing{
 	"gpt-6.2-sol":   openAIGPT62Pricing(2e-6, 10e-6, .1e-6),
 	"gpt-6.2-astra": openAIGPT62Pricing(8e-6, 40e-6, .4e-6),
+	// 6.3 has the same published token rates, but no Ultrafast tier/promotion.
+	"gpt-6.3-astra": openAIGPT62Pricing(8e-6, 40e-6, .4e-6),
 	"gpt-6-sol":     openAIGPT6SolFallbackPricing,
 	"gpt-6.1-sol":   openAIGPT61SolFallbackPricing,
 	"gpt-6.1-terra": openAIGPT61TerraFallbackPricing,

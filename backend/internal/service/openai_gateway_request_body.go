@@ -263,7 +263,7 @@ func normalizeGPT6ReasoningEffort(raw, model string) (string, bool) {
 	case "ultra":
 		// Codex resolves Ultra using multi_agent_reasoning_effort, or max when
 		// it is null. Delegation is a separate client behavior, never injected here.
-		if isOpenAIGPT6AstraModel(model) || openai.IsGPT62ModelSpelling(model) || canonicalizeOpenAIModelAliasSpelling(model) == openai.GPT61SolModelID || canonicalizeOpenAIModelAliasSpelling(model) == openai.GPT61TerraModelID {
+		if isOpenAIGPT6AstraModel(model) || openai.IsGPT62ModelSpelling(model) || openai.IsGPT63AstraModelSpelling(model) || canonicalizeOpenAIModelAliasSpelling(model) == openai.GPT61SolModelID || canonicalizeOpenAIModelAliasSpelling(model) == openai.GPT61TerraModelID {
 			return "xhigh", true
 		}
 		return "max", true
@@ -3528,6 +3528,11 @@ func normalizeOpenAIReasoningEffort(raw string) string {
 }
 
 func normalizeOpenAIReasoningEffortForModel(raw, model string) string {
+	// Codex's Persistent preset sends "disabled" on the OAuth wire. Preserve
+	// that audit value; it is not the fork's explicit none -> low policy.
+	if openai.IsGPT63AstraModelSpelling(model) && strings.EqualFold(strings.TrimSpace(raw), "disabled") {
+		return "disabled"
+	}
 	if isOpenAIGPT6Model(model) {
 		if normalized, changed := normalizeGPT6ReasoningEffort(raw, model); changed {
 			return normalized
