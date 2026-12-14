@@ -17,13 +17,14 @@ const (
 	GPT6LunaModelID   = "gpt-6-luna"
 )
 
-// IsGPT6Model recognizes published IDs only, not speculative aliases or snapshots.
+// IsGPT6Model recognizes known IDs and supported GPT-6.3 spellings.
 func IsGPT6Model(model string) bool {
-	switch CanonicalizeOpenAIModelAliasSpelling(model) {
+	canonical := CanonicalizeOpenAIModelAliasSpelling(model)
+	switch canonical {
 	case GPT6AstraModelID, GPT6SolModelID, GPT61SolModelID, GPT61TerraModelID, GPT62SolModelID, GPT62AstraModelID, GPT63AstraModelID, GPT6LunaModelID:
 		return true
 	default:
-		return false
+		return gpt63ModelIDCanonical(canonical) != ""
 	}
 }
 
@@ -224,15 +225,56 @@ func IsGPT6SolOrLunaModelSpelling(model string) bool {
 	return canonical == GPT6SolModelID || canonical == GPT61SolModelID || canonical == GPT6LunaModelID
 }
 
+// GPT63ModelID returns the published model ID for dated snapshots and local
+// effort/compact spellings. Keep disabled effort suffixes identifiable for
+// request validation. Codex CLI UI aliases ("ultra", "persistent") are
+// intentionally excluded from raw API model/effort spellings because Codex
+// resolves them client-side.
+func GPT63ModelID(model string) string {
+	return gpt63ModelIDCanonical(CanonicalizeOpenAIModelAliasSpelling(model))
+}
+
+func gpt63ModelIDCanonical(canonical string) string {
+	if canonical == GPT63AstraModelID {
+		return GPT63AstraModelID
+	}
+	suffix, ok := strings.CutPrefix(canonical, GPT63AstraModelID+"-")
+	if ok {
+		switch suffix {
+		case "none", "minimal", "low", "medium", "high", "xhigh", "max", "openai-compact":
+			return GPT63AstraModelID
+		}
+		if isGPT6DateSuffix(suffix) {
+			return GPT63AstraModelID
+		}
+	}
+	return ""
+}
+
+func isGPT6DateSuffix(suffix string) bool {
+	if len(suffix) != 10 || suffix[4] != '-' || suffix[7] != '-' {
+		return false
+	}
+	for i := 0; i < len(suffix); i++ {
+		if i == 4 || i == 7 {
+			continue
+		}
+		if suffix[i] < '0' || suffix[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // IsGPT6StandardModelSpelling groups published lower-cost GPT-6 price cards.
 // It does not imply identical reasoning, endpoint or subscription capabilities.
 func IsGPT6StandardModelSpelling(model string) bool {
 	return IsGPT6SolOrLunaModelSpelling(model) || IsGPT61TerraModelSpelling(model) || IsGPT62ModelSpelling(model) || IsGPT63AstraModelSpelling(model)
 }
 
-// IsGPT63AstraModelSpelling recognizes only the released ID, not inferred variants.
+// IsGPT63AstraModelSpelling includes pinned snapshots and supported compatibility aliases.
 func IsGPT63AstraModelSpelling(model string) bool {
-	return CanonicalizeOpenAIModelAliasSpelling(model) == GPT63AstraModelID
+	return GPT63ModelID(model) != ""
 }
 
 // IsGPT62ModelSpelling recognizes the two released IDs, not inferred variants.

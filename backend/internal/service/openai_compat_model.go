@@ -4,9 +4,26 @@ import (
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 )
 
+func isOpenAIGPT6EffortSuffix(suffix string) bool {
+	switch suffix {
+	case "none", "minimal", "low", "medium", "high", "xhigh", "max":
+		return true
+	default:
+		return false
+	}
+}
+
 func NormalizeOpenAICompatRequestedModel(model string) string {
+	if base := openai.GPT63ModelID(model); base != "" {
+		canonical := openai.CanonicalizeOpenAIModelAliasSpelling(model)
+		if suffix, ok := strings.CutPrefix(canonical, base+"-"); ok && !isOpenAIGPT6EffortSuffix(suffix) && suffix != "openai-compact" {
+			return canonical
+		}
+		return base
+	}
 	trimmed := strings.TrimSpace(model)
 	if trimmed == "" {
 		return ""
@@ -29,6 +46,19 @@ func applyOpenAICompatModelNormalization(req *apicompat.AnthropicRequest) {
 		return
 	}
 
+	if base := openai.GPT63ModelID(originalModel); base != "" {
+		req.Model = NormalizeOpenAICompatRequestedModel(originalModel)
+		suffix := strings.TrimPrefix(openai.CanonicalizeOpenAIModelAliasSpelling(originalModel), base+"-")
+		if isOpenAIGPT6EffortSuffix(suffix) {
+			if req.OutputConfig == nil {
+				req.OutputConfig = &apicompat.AnthropicOutputConfig{}
+			}
+			if req.OutputConfig.Effort == "" {
+				req.OutputConfig.Effort = suffix
+			}
+		}
+		return
+	}
 	normalizedModel, derivedEffort, hasReasoningSuffix := splitOpenAICompatReasoningModel(originalModel)
 	if hasReasoningSuffix && normalizedModel != "" {
 		req.Model = normalizedModel
@@ -102,10 +132,7 @@ func openAIReasoningEffortToClaudeOutputEffort(effort string) string {
 	}
 }
 
-// openAICompatAnthropicReasoningEffort resolves the effort emitted by the
-// Anthropic bridge after the final upstream model is known. Anthropic's max is
-// normally translated to OpenAI xhigh, but GPT-5.6/GPT-6, DeepSeek and K3.1
-// accept the original max value on their compatible endpoints.
+// 协议转换后按最终上游模型恢复客户端显式指定的 max，旧模型继续使用 xhigh。
 func openAICompatAnthropicReasoningEffort(req *apicompat.AnthropicRequest, upstreamModel, convertedEffort string) string {
 	if convertedEffort == "none" {
 		return convertedEffort
@@ -119,14 +146,6 @@ func openAICompatAnthropicReasoningEffort(req *apicompat.AnthropicRequest, upstr
 		return convertedEffort
 	}
 	if !strings.EqualFold(strings.TrimSpace(req.OutputConfig.Effort), "max") {
-		return convertedEffort
-	}
-	// This bridge-specific exception must stay narrower than the fork's generic
-	// OpenAI effort normalizer, which intentionally treats max as a distinct
-	// value for native OpenAI-compatible requests. Anthropic max maps to OpenAI
-	// xhigh for older models and is preserved only by models with a native max.
-	if !isOpenAIGPT56Model(upstreamModel) && !isOpenAIGPT6Model(upstreamModel) &&
-		!isDeepSeekCodexModel(upstreamModel) && !isKimiK31Model(upstreamModel) {
 		return convertedEffort
 	}
 	if normalized := normalizeOpenAIReasoningEffortForModel(req.OutputConfig.Effort, upstreamModel); normalized != "" {

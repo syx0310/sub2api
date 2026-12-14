@@ -5,9 +5,36 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
+
+const (
+	publicPersistentPath   = "reasoning.experimental.persistent"
+	publicPersistentEffort = "persistent"
+)
+
+// Replace only the active deadline. Other experimental settings and hosted
+// tools are independent and must survive a policy downgrade.
+func replacePublicPersistent(body []byte, prefix, effort string) ([]byte, bool, error) {
+	next, err := sjson.DeleteBytes(body, prefix+publicPersistentPath)
+	if err != nil {
+		return body, false, err
+	}
+	path := prefix + "reasoning.experimental"
+	if !gjsonObjectHasMembers(parseRawJSONView(next).Get(path)) {
+		next, err = sjson.DeleteBytes(next, path)
+		if err != nil {
+			return body, false, err
+		}
+	}
+	next, err = sjson.SetBytes(next, prefix+"reasoning.effort", effort)
+	if err != nil {
+		return body, false, err
+	}
+	return next, true, nil
+}
 
 // Only actual input control items affect effort. A compacted history establishes
 // a new baseline; strings inside user/tool content are never interpreted.
@@ -27,6 +54,10 @@ func lastOpenAIConfigurationEffortFromInput(input gjson.Result) (index int, effo
 		case "configuration_update":
 			// Format-only updates do not reset inherited reasoning. Explicit
 			// null/invalid effort is distinct from absence, never guessed.
+			if item.Get(publicPersistentPath).IsObject() {
+				index, effort, present = int(i.Int()), publicPersistentEffort, true
+				return true
+			}
 			field := item.Get("reasoning.effort")
 			if !field.Exists() {
 				return true
@@ -51,6 +82,11 @@ func lastOpenAIConfigurationEffortMap(input any) (effort string, present bool) {
 			effort, present = "", false
 		case "configuration_update":
 			reasoning, _ := item["reasoning"].(map[string]any)
+			experimental, _ := reasoning["experimental"].(map[string]any)
+			if _, ok := experimental["persistent"].(map[string]any); ok {
+				effort, present = publicPersistentEffort, true
+				continue
+			}
 			if _, exists := reasoning["effort"]; !exists {
 				continue
 			}
@@ -83,7 +119,18 @@ func applyOpenAIConfigurationEffortValue(raw, model, maxEffort string, mappings 
 			value = "xhigh"
 		}
 	}
-	if strings.EqualFold(value, "disabled") {
+	effectiveModel := firstNonEmpty(firstNonEmpty(upstreamModels...), model)
+	if strings.EqualFold(value, "disabled") || value == publicPersistentEffort {
+		if openai.IsGPT63AstraModelSpelling(effectiveModel) {
+			maximum := NormalizeMaxReasoningEffort(maxEffort)
+			if maximum == "" {
+				return raw, nil
+			}
+			if NormalizeMaxReasoningEffortOverLimit(overLimit) == ReasoningEffortOverLimitDeny {
+				return "", &ReasoningEffortOverLimitError{Requested: raw, Max: maximum}
+			}
+			return maximum, nil
+		}
 		return "", &ReasoningEffortMappingDeniedError{Requested: "disabled configuration_update effort cannot be compared with a numeric policy"}
 	}
 	if (maxEffort != "" || len(mappings) > 0) && normalizeReasoningEffortMappingSource(value) == "" {
@@ -101,6 +148,22 @@ func applyOpenAIConfigurationEffortPolicy(body []byte, index int, raw, model, ma
 	value, err := applyOpenAIConfigurationEffortValue(raw, model, maxEffort, mappings, overLimit, upstreamModels...)
 	if err != nil || value == raw {
 		return body, false, err
+	}
+	if raw == publicPersistentEffort {
+		prefix := fmt.Sprintf("input.%d.", index)
+		if !parseRawJSONView(body).Get(prefix + publicPersistentPath).IsObject() {
+			return body, false, &ReasoningEffortMappingDeniedError{Requested: "invalid persistent effort"}
+		}
+		// A public renewal repeats the top-level deadline. Leaving either
+		// object in place would mix a fixed effort with Persistent.
+		next := body
+		if parseRawJSONView(body).Get(publicPersistentPath).IsObject() {
+			next, _, err = replacePublicPersistent(body, "", value)
+			if err != nil {
+				return body, false, err
+			}
+		}
+		return replacePublicPersistent(next, prefix, value)
 	}
 	next, err := sjson.SetBytes(body, fmt.Sprintf("input.%d.reasoning.effort", index), value)
 	return next, err == nil, err

@@ -34,11 +34,11 @@ func TestGPT63CatalogAndAliases(t *testing.T) {
 	_, metadata, err := extractUpstreamModelCatalog(append(append([]byte(`{"models":[`), openai.CodexGPT63AstraMetadata...), []byte(`]}`)...), false)
 	require.NoError(t, err)
 	require.Contains(t, metadata[model].SupportedReasoningLevels, "persistent", "catalog sync must not drop the new preset")
-	for _, alias := range []string{model, "openai/" + model, "GPT_6.3_ASTRA", model + "-high", model + "-openai-compact"} {
+	for _, alias := range []string{model, "openai/" + model, "GPT_6.3_ASTRA", model + "-high", model + "-openai-compact", model + "-2026-12-11"} {
 		require.Equal(t, model, normalizeKnownOpenAICodexModel(alias))
 		require.NotNil(t, (&PricingService{}).GetModelPricing(alias))
 	}
-	for _, unknown := range []string{"gpt-6.3", "gpt-6.3-sol", "gpt-6.3-astra-pro", "gpt-6.3-astra-codex", "gpt-6.3-astra-2026-12-11"} {
+	for _, unknown := range []string{"gpt-6.3", "gpt-6.3-sol", "gpt-6.3-astra-pro", "gpt-6.3-astra-codex"} {
 		require.Empty(t, normalizeKnownOpenAICodexModel(unknown))
 		require.Nil(t, (&PricingService{}).GetModelPricing(unknown))
 	}
@@ -53,57 +53,66 @@ func TestGPT63CatalogAndAliases(t *testing.T) {
 
 func TestGPT63NativeWSPreservesPersistentAndMedia(t *testing.T) {
 	for _, mode := range []string{OpenAIWSIngressModeCtxPool, OpenAIWSIngressModePassthrough} {
-		t.Run(mode, func(t *testing.T) {
-			ctx, cancel := context.WithCancelCause(t.Context())
-			defer cancel(context.Canceled)
-			upstream := newStagedPassthroughConn()
-			cfg := passthroughLifecycleConfig()
-			svc := newPassthroughLifecycleService(cfg, upstream)
-			dialer := &codexLengthWSDialer{conn: &codexLengthWSConn{upstream}}
-			svc.openaiWSPassthroughDialer = dialer
-			pool := newOpenAIWSConnPool(cfg)
-			pool.setClientDialerForTest(dialer)
-			defer pool.Close()
-			svc.openaiWSPool = pool
-			account := passthroughLifecycleAccount()
-			account.Extra["openai_apikey_responses_websockets_v2_mode"] = mode
-			results := make(chan *OpenAIForwardResult, 1)
-			server, serverErr := startPassthroughHookRecordingServer(t, ctx, svc, account, &OpenAIWSIngressHooks{
-				AfterTurn: func(_ int, result *OpenAIForwardResult, _ error) {
-					if result != nil {
-						results <- result
-					}
-				},
+		for _, ceiling := range []string{"", "high"} {
+			t.Run(mode+"/"+ceiling, func(t *testing.T) {
+				ctx, cancel := context.WithCancelCause(t.Context())
+				defer cancel(context.Canceled)
+				upstream := newStagedPassthroughConn()
+				cfg := passthroughLifecycleConfig()
+				svc := newPassthroughLifecycleService(cfg, upstream)
+				dialer := &codexLengthWSDialer{conn: &codexLengthWSConn{upstream}}
+				svc.openaiWSPassthroughDialer = dialer
+				pool := newOpenAIWSConnPool(cfg)
+				pool.setClientDialerForTest(dialer)
+				defer pool.Close()
+				svc.openaiWSPool = pool
+				account := passthroughLifecycleAccount()
+				account.Extra["openai_apikey_responses_websockets_v2_mode"] = mode
+				results := make(chan *OpenAIForwardResult, 1)
+				server, serverErr := startPassthroughHookRecordingServer(t, ctx, svc, account, &OpenAIWSIngressHooks{
+					MaxReasoningEffort: ceiling,
+					AfterTurn: func(_ int, result *OpenAIForwardResult, _ error) {
+						if result != nil {
+							results <- result
+						}
+					},
+				})
+				defer server.Close()
+				first := `{"type":"response.create","model":"gpt-6.3-astra","instructions":"client-owned","reasoning":{"effort":"disabled"},"tools":[{"type":"clock"},{"type":"video_read","execution":"client"}],"input":[{"role":"user","content":[{"type":"input_audio","audio_url":"data:audio/wav;base64,UklGRg=="},{"type":"input_video_reference","execution":"client","video_id":"vid_1"}]},{"type":"configuration_update","reasoning":{"effort":"disabled"}}]}`
+				client := dialPassthroughLifecycleClientWithPayload(t, server, first)
+				defer client.CloseNow()
+				out := requirePassthroughUpstreamWrite(t, upstream, 3*time.Second)
+				want := "disabled"
+				expected := first
+				if ceiling != "" {
+					want = ceiling
+					expected = strings.Replace(first, `"type":"configuration_update","reasoning":{"effort":"disabled"}`, `"type":"configuration_update","reasoning":{"effort":"high"}`, 1)
+				}
+				for _, field := range []string{"reasoning", "tools", "input", "instructions"} {
+					require.JSONEq(t, gjson.Get(expected, field).Raw, gjson.GetBytes(out, field).Raw, field)
+				}
+				upstream.Send(`{"type":"response.created","response":{"id":"resp_63","model":"gpt-6.3-astra"}}`)
+				upstream.Send(`{"type":"response.completed","response":{"id":"resp_63","model":"gpt-6.3-astra","output":[{"type":"message","role":"assistant","content":[]}],"usage":{"input_tokens":1200,"output_tokens":5}}}`)
+				for range 2 {
+					_, err := readPassthroughLifecycleFrame(t, client, 3*time.Second)
+					require.NoError(t, err)
+				}
+				select {
+				case result := <-results:
+					require.NotNil(t, result.ReasoningEffort)
+					require.Equal(t, want, *result.ReasoningEffort)
+					require.EqualValues(t, 1200, result.Usage.InputTokens)
+				case <-time.After(3 * time.Second):
+					t.Fatal("missing turn usage")
+				}
+				_ = client.Close(coderws.StatusNormalClosure, "done")
+				select {
+				case <-serverErr:
+				case <-time.After(3 * time.Second):
+					t.Fatal("websocket did not finish")
+				}
 			})
-			defer server.Close()
-			first := `{"type":"response.create","model":"gpt-6.3-astra","instructions":"client-owned","reasoning":{"effort":"disabled"},"tools":[{"type":"clock"},{"type":"video_read","execution":"client"}],"input":[{"role":"user","content":[{"type":"input_audio","audio_url":"data:audio/wav;base64,UklGRg=="},{"type":"input_video_reference","execution":"client","video_id":"vid_1"}]},{"type":"configuration_update","reasoning":{"effort":"disabled"}}]}`
-			client := dialPassthroughLifecycleClientWithPayload(t, server, first)
-			defer client.CloseNow()
-			out := requirePassthroughUpstreamWrite(t, upstream, 3*time.Second)
-			for _, field := range []string{"reasoning", "tools", "input", "instructions"} {
-				require.JSONEq(t, gjson.Get(first, field).Raw, gjson.GetBytes(out, field).Raw, field)
-			}
-			upstream.Send(`{"type":"response.created","response":{"id":"resp_63","model":"gpt-6.3-astra"}}`)
-			upstream.Send(`{"type":"response.completed","response":{"id":"resp_63","model":"gpt-6.3-astra","output":[{"type":"message","role":"assistant","content":[]}],"usage":{"input_tokens":1200,"output_tokens":5}}}`)
-			for range 2 {
-				_, err := readPassthroughLifecycleFrame(t, client, 3*time.Second)
-				require.NoError(t, err)
-			}
-			select {
-			case result := <-results:
-				require.NotNil(t, result.ReasoningEffort)
-				require.Equal(t, "disabled", *result.ReasoningEffort)
-				require.EqualValues(t, 1200, result.Usage.InputTokens)
-			case <-time.After(3 * time.Second):
-				t.Fatal("missing turn usage")
-			}
-			_ = client.Close(coderws.StatusNormalClosure, "done")
-			select {
-			case <-serverErr:
-			case <-time.After(3 * time.Second):
-				t.Fatal("websocket did not finish")
-			}
-		})
+		}
 	}
 }
 
@@ -231,6 +240,7 @@ func TestGPT63ForwardPreservesNativeMediaAndPersistent(t *testing.T) {
 				// Audio input totals already contain the upstream's audio multiplier.
 				s.upstream.resp = &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(codexCompletedSSE(`{"id":"resp_63","model":"gpt-6.3-astra","output":[],"usage":{"input_tokens":1200,"output_tokens":5,"input_tokens_details":{"audio_tokens":1200}}}`)))}
 				input := `[{"role":"user","content":[{"type":"input_audio","audio_url":"data:audio/wav;base64,UklGRg=="},{"type":"input_video_reference","execution":"client","video_id":"vid_1"},{"type":"input_text","text":"analyze"}]},{"type":"video_read_call","id":"vrc_1","call_id":"opaque-video-1","execution":"client","video_id":"vid_1","start_seconds":1,"end_seconds":3,"compression":0.05},{"type":"video_read_call_output","call_id":"opaque-video-1","execution":"client","output":{"frames":[],"audio":{"audio_url":"data:audio/wav;base64,UklGRg=="}}}]`
+				input = strings.TrimSuffix(input, "]") + `,{"type":"clock_call","call_id":"clock:opaque"},{"type":"clock_call_output","call_id":"clock:opaque"},{"type":"reasoning_deadline","reason":"activated"}]`
 				if strings.Contains(reasoning, "disabled") {
 					input = strings.TrimSuffix(input, "]") + `,{"type":"configuration_update","reasoning":{"effort":"disabled"}}]`
 				}
@@ -270,6 +280,15 @@ func BenchmarkGPT63ResponsesOnlyFeatures(b *testing.B) {
 func TestGPT63ResponsesOnlyFeaturesNeverDowngradeToChat(t *testing.T) {
 	for _, fields := range []string{
 		`"input":"hi","reasoning":{"experimental":{"persistent":{"deadline":"24h"}}}`,
+		`"input":[{"type":"clock_call","call_id":"clock_1"}]`,
+		`"input":[{"type":"clock_call_output","call_id":"clock_1"}]`,
+		`"input":[{"type":"reasoning_deadline","reason":"activated"}]`,
+		`"input":[{"type":"current_time_reminder"}]`,
+		`"input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}}]`,
+		`"input":[{"type":"configuration_update","reasoning":{"effort":"low"}}]`,
+		`"input":"hi","reasoning":{"effort":"disabled"}`,
+		`"input":[{"type":"configuration_update","reasoning":{"experimental":{"persistent":{"deadline":"24h"}}}}]`,
+		`"tools":[{"type":"clock"}],"input":"hi"`,
 		`"input":[{"role":"user","content":[{"type":"input_audio","file_id":"file_1"}]}]`,
 		`"input":[{"type":"function_call","call_id":"call_audio","name":"read_audio","arguments":"{}"},{"type":"function_call_output","call_id":"call_audio","output":[{"type":"input_audio","file_id":"file_1"}]}]`,
 		`"input":[{"role":"user","content":[{"type":"input_video_reference","execution":"client","video_id":"video_1"}]}]`,
@@ -300,8 +319,8 @@ func TestGPT63ResponsesOnlyFeaturesNeverDowngradeToChat(t *testing.T) {
 	require.False(t, hasGPT63ResponsesOnlyFeatures([]byte(`{"input":[{"role":"user","content":[{"type":"input_text","text":"input_audio"}]}],"reasoning":{"experimental":{"persistent":null}}}`)))
 }
 
-func TestGPT63VideoHistoryIDsRemainOpaque(t *testing.T) {
-	for _, typ := range []string{"video_read_call", "video_read_call_output", "video_metadata_call", "video_metadata_call_output"} {
+func TestGPT63NativeHistoryIDsRemainOpaque(t *testing.T) {
+	for _, typ := range []string{"video_read_call", "video_read_call_output", "video_metadata_call", "video_metadata_call_output", "clock_call", "clock_call_output"} {
 		for _, preserve := range []bool{true, false} {
 			callID := "call_" + strings.Repeat("opaque", 20)
 			input := []any{map[string]any{"type": typ, "id": "vrc_item", "call_id": callID, "execution": "client", "compression": .05}, map[string]any{"type": "item_reference", "id": callID}}

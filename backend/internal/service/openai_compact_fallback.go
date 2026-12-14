@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -243,6 +244,7 @@ func (s *OpenAIGatewayService) appendOpenAICompactFallbackRetryOps(
 // written; it changes the model and deliberately leaves path, trigger, and
 // native-v2 context state untouched.
 func (s *OpenAIGatewayService) prepareOpenAICompactFallbackRetry(
+	ctx context.Context,
 	c *gin.Context,
 	account *Account,
 	requestedModel string,
@@ -262,6 +264,16 @@ func (s *OpenAIGatewayService) prepareOpenAICompactFallbackRetry(
 		return currentBody, "", false
 	}
 	retryBody := ReplaceModelInBody(currentBody, fallbackModel)
+	retryBody, err := normalizeGPT63ResponsesRequest(retryBody, fallbackModel)
+	if err != nil {
+		return currentBody, "", false
+	}
+	if ctx != nil {
+		retryBody, _, err = enforceOpenAIGPT63PersistentCeilingFromContext(ctx, account, fallbackModel, retryBody)
+		if err != nil {
+			return currentBody, "", false
+		}
+	}
 	if strings.EqualFold(strings.TrimSpace(gjson.GetBytes(retryBody, "model").String()), currentModel) {
 		return currentBody, "", false
 	}
@@ -269,6 +281,7 @@ func (s *OpenAIGatewayService) prepareOpenAICompactFallbackRetry(
 }
 
 func (s *OpenAIGatewayService) applyOpenAIPassthroughCompactFallbackFromSignal(
+	ctx context.Context,
 	c *gin.Context,
 	account *Account,
 	requestedModel string,
@@ -281,7 +294,7 @@ func (s *OpenAIGatewayService) applyOpenAIPassthroughCompactFallbackFromSignal(
 	if !ok {
 		return body, "", false
 	}
-	retryBody, fallbackModel, retry := s.prepareOpenAICompactFallbackRetry(
+	retryBody, fallbackModel, retry := s.prepareOpenAICompactFallbackRetry(ctx,
 		c, account, requestedModel, body, http.StatusBadRequest, signal.message, signal.payload, alreadyRetried,
 	)
 	if !retry {

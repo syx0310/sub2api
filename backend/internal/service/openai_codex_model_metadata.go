@@ -147,7 +147,9 @@ func accountCodexToolCapabilities(account *Account, modelID string) map[string]j
 	}
 	if account.IsOpenAIApiKey() {
 		target := modelID
-		if isOpenAIGPT6Model(target) {
+		if base := openai.GPT63ModelID(target); base != "" {
+			target = base
+		} else if isOpenAIGPT6Model(target) {
 			target = canonicalizeOpenAIModelAliasSpelling(target)
 		}
 		_, disabled := apiKeyCodexModelsWithoutResponsesLite[target]
@@ -619,6 +621,8 @@ func configuredCodexReasoningLevelDescription(level string) string {
 		return "Maximum reasoning depth for complex tasks"
 	case "ultra":
 		return "Maximum reasoning with automatic task delegation"
+	case "persistent":
+		return "Keep working on long-running tasks"
 	default:
 		return "Reasoning effort supported by the upstream model"
 	}

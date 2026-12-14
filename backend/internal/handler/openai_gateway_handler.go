@@ -1034,6 +1034,11 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			if isPoolAttempt {
 				forwardCtx = attemptPolicy.AttemptCtx
 			}
+			// Freeze just the post-mapping ceiling for this attempt. Ordinary
+			// mappings already ran at ingress or during pool selection.
+			if account.Platform == service.PlatformOpenAI && apiKey.Group != nil && apiKey.Group.MaxReasoningEffort != "" {
+				forwardCtx = service.WithOpenAIReasoningEffortPolicy(forwardCtx, apiKey.Group.MaxReasoningEffort, nil, apiKey.Group.MaxReasoningEffortOverLimit)
+			}
 			return h.gatewayService.Forward(forwardCtx, c, account, attemptBody)
 		}()
 		if h.handleForwardRequestBodyMemoryOverload(c, err, streamStarted) {
@@ -3625,7 +3630,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			zap.Int("candidate_count", scheduleDecision.CandidateCount),
 		)
 
-		maxReasoningEffort, reasoningEffortMappings, maxReasoningEffortOverLimit, _ := openAIReasoningEffortPolicyForRequest(c, apiKey)
+		maxReasoningEffort, reasoningEffortMappings, maxReasoningEffortOverLimit, _ := openAIWSReasoningEffortPolicyForAccount(c, apiKey, account)
 		var turnScheduleResultReported atomic.Bool
 		firstRequestBodyBytes := usageBodyBytesPtr(len(firstMessage))
 		var turnStartsMu sync.Mutex

@@ -33,7 +33,7 @@ func TestPrepareOpenAICompactFallbackRetryRequiresExplicitCompact(t *testing.T) 
 	body := []byte(`{"model":"gpt-5.5","input":[{"type":"message","role":"user","content":"hello"}]}`)
 	errorBody := []byte(`{"error":{"code":"context_length_exceeded","message":"maximum context length exceeded"}}`)
 
-	retryBody, fallbackModel, retry := svc.prepareOpenAICompactFallbackRetry(
+	retryBody, fallbackModel, retry := svc.prepareOpenAICompactFallbackRetry(t.Context(),
 		c, nil, "gpt-5.5", body, http.StatusBadRequest, "maximum context length exceeded", errorBody, false,
 	)
 
@@ -51,7 +51,7 @@ func TestPrepareOpenAICompactFallbackRetryPreservesNativeTriggerAndContext(t *te
 	errorBody := []byte(`{"error":{"code":"context_length_exceeded","message":"context window exceeded"}}`)
 	pathBefore := openAIResponsesRequestPathSuffix(c)
 
-	retryBody, fallbackModel, retry := svc.prepareOpenAICompactFallbackRetry(
+	retryBody, fallbackModel, retry := svc.prepareOpenAICompactFallbackRetry(t.Context(),
 		c, nil, "gpt-5.5", body, http.StatusBadRequest, "context window exceeded", errorBody, false,
 	)
 
@@ -61,6 +61,29 @@ func TestPrepareOpenAICompactFallbackRetryPreservesNativeTriggerAndContext(t *te
 	require.True(t, HasCompactionTriggerInInput(retryBody))
 	require.True(t, isOpenAINativeCompactionV2(c))
 	require.Equal(t, pathBefore, openAIResponsesRequestPathSuffix(c))
+}
+
+func TestGPT63CompactFallbackChecksFinalModelPolicy(t *testing.T) {
+	svc := &OpenAIGatewayService{cfg: &config.Config{Gateway: config.GatewayConfig{OpenAICompactModel: "gpt-6.3-astra"}}}
+	c := newOpenAICompactFallbackTestContext(t, "/v1/responses")
+	a := &Account{ID: 7, Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
+	body := []byte(`{"model":"public","reasoning":{"effort":"disabled"},"temperature":0.4,"input":[{"type":"compaction","encrypted_content":"opaque"},{"type":"compaction_trigger"}]}`)
+	for _, policy := range []string{"deny", "downgrade"} {
+		ctx := WithOpenAIReasoningEffortPolicy(t.Context(), "high", nil, policy)
+		retry, model, ok := svc.prepareOpenAICompactFallbackRetry(ctx, c, a, "public", body,
+			http.StatusBadRequest, "model_not_found", nil, false)
+		if policy == "deny" {
+			require.False(t, ok)
+			require.Empty(t, model)
+			require.Equal(t, body, retry)
+			continue
+		}
+		require.True(t, ok)
+		require.Equal(t, "gpt-6.3-astra", model)
+		require.Equal(t, "high", gjson.GetBytes(retry, "reasoning.effort").Str)
+		require.False(t, gjson.GetBytes(retry, "temperature").Exists())
+		require.JSONEq(t, gjson.GetBytes(body, "input").Raw, gjson.GetBytes(retry, "input").Raw)
+	}
 }
 
 func TestResolveOpenAICompactFallbackModelPrefersAccountMapping(t *testing.T) {
@@ -110,14 +133,14 @@ func TestPrepareOpenAICompactFallbackRetryLegacyPathAndSingleAttemptGuard(t *tes
 	body := []byte(`{"model":"gpt-5.5","input":[]}`)
 	errorBody := []byte(`{"response":{"status":"failed","error":null}}`)
 
-	retryBody, fallbackModel, retry := svc.prepareOpenAICompactFallbackRetry(
+	retryBody, fallbackModel, retry := svc.prepareOpenAICompactFallbackRetry(t.Context(),
 		c, nil, "gpt-5.5", body, http.StatusBadRequest, "", errorBody, false,
 	)
 	require.True(t, retry)
 	require.Equal(t, "gpt-5.4", fallbackModel)
 	require.Equal(t, "/compact", openAIResponsesRequestPathSuffix(c))
 
-	secondBody, secondModel, secondRetry := svc.prepareOpenAICompactFallbackRetry(
+	secondBody, secondModel, secondRetry := svc.prepareOpenAICompactFallbackRetry(t.Context(),
 		c, nil, "gpt-5.5", retryBody, http.StatusBadRequest, "", errorBody, true,
 	)
 	require.False(t, secondRetry)
@@ -132,7 +155,7 @@ func TestPrepareOpenAICompactFallbackRetryDoesNotHideSpecificBusinessFailure(t *
 	body := []byte(`{"model":"gpt-5.5","input":[]}`)
 	errorBody := []byte(`{"response":{"status":"failed","error":{"type":"permission_error","message":"workspace denied"}}}`)
 
-	retryBody, fallbackModel, retry := svc.prepareOpenAICompactFallbackRetry(
+	retryBody, fallbackModel, retry := svc.prepareOpenAICompactFallbackRetry(t.Context(),
 		c, nil, "gpt-5.5", body, http.StatusBadRequest, "workspace denied", errorBody, false,
 	)
 
@@ -171,7 +194,7 @@ func TestPrepareOpenAICompactFallbackRetrySkipsSameModel(t *testing.T) {
 	body := []byte(`{"model":"gpt-5.5","input":[]}`)
 	errorBody := []byte(`{"error":{"code":"model_not_found","message":"model not found"}}`)
 
-	_, _, retry := svc.prepareOpenAICompactFallbackRetry(
+	_, _, retry := svc.prepareOpenAICompactFallbackRetry(t.Context(),
 		c, nil, "gpt-5.5", body, http.StatusNotFound, "model not found", errorBody, false,
 	)
 	require.False(t, retry)

@@ -514,6 +514,8 @@ func TestSchedulerMetadataPayload_KeepsOpenAIAutoResetCreditFields(t *testing.T)
 			service.OpenAIAutoResetCreditEnabledExtraKey:     true,
 			service.OpenAIAutoResetCredit5hThresholdExtraKey: 0.95,
 			service.OpenAIAutoResetCredit7dThresholdExtraKey: 0.98,
+			service.OpenAIAutoResetCredit5hDisabledExtraKey:  true,
+			service.OpenAIAutoResetCredit7dDisabledExtraKey:  true,
 			service.OpenAIAutoResetCreditStateExtraKey: map[string]any{
 				"status":          service.OpenAIAutoResetStatusAvailable,
 				"available_count": 3,
@@ -532,12 +534,32 @@ func TestSchedulerMetadataPayload_KeepsOpenAIAutoResetCreditFields(t *testing.T)
 	require.True(t, config.Enabled)
 	require.Equal(t, 0.95, config.Threshold5h)
 	require.Equal(t, 0.98, config.Threshold7d)
+	require.True(t, config.Disabled5h)
+	require.True(t, config.Disabled7d)
 
 	state, ok := cached.Extra[service.OpenAIAutoResetCreditStateExtraKey].(map[string]any)
 	require.True(t, ok, "卡状态必须进入调度投影")
 	require.Equal(t, service.OpenAIAutoResetStatusAvailable, state["status"])
 	require.EqualValues(t, 3, state["available_count"])
 	require.Equal(t, checkedAt, state["checked_at"])
+}
+
+func TestSchedulerMetadataPayload_RelayTierOptIn(t *testing.T) {
+	for _, base := range []string{"https://relay.example/v1", "https://api.openai.com/v1"} {
+		account := service.Account{
+			ID: 123, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
+			Credentials: map[string]any{"base_url": base},
+			Extra:       map[string]any{service.OpenAIIgnoreDefaultServiceTierDowngradeExtraKey: true},
+		}
+		_, data, err := marshalSchedulerCacheAccount(account)
+		require.NoError(t, err)
+		var cached service.Account
+		require.NoError(t, json.Unmarshal(data, &cached))
+		for _, observed := range []string{"default", "flex", "priority"} {
+			require.Equal(t, service.ResolveOpenAIServiceTierBilling(&account, "priority", observed),
+				service.ResolveOpenAIServiceTierBilling(&cached, "priority", observed))
+		}
+	}
 }
 
 func TestBuildSchedulerMetadataAccount_KeepsQuotaStateForCachedAccounts(t *testing.T) {

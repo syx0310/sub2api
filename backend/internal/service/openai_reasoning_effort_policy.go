@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -519,19 +521,92 @@ func sanitizeGroupReasoningEffortPolicy(group *Group) {
 // deny values above the ceiling. A mapping whose target is deny rejects the
 // request when that source value is present. Omitted values remain untouched
 // so upstream defaults stay in control. It understands both OpenAI and
-// Anthropic request field shapes.
+// Anthropic request field shapes, including Responses input[] configuration_update
+// items used by Codex CLI for mid-session reasoning effort updates.
 func ApplyReasoningEffortPolicy(body []byte, maxEffort string, mappings []ReasoningEffortMapping, overLimit string) ([]byte, bool, error) {
+	return applyReasoningEffortPolicy(body, maxEffort, mappings, overLimit, effortPolicyTarget{})
+}
+
+type effortPolicyTarget struct {
+	model          string // resolved upstream, if known
+	alias          string // scope for one-shot mapping rules
+	persistentOnly bool   // HTTP verification after channel/account mapping
+	beforeRouting  bool
+}
+
+// ApplyOpenAIIngressEffortPolicy defers model-specific Persistent updates
+// until the actual account model is known. Normal mappings still run once.
+func ApplyOpenAIIngressEffortPolicy(body []byte, maxEffort string, mappings []ReasoningEffortMapping, overLimit string) ([]byte, bool, error) {
+	return applyReasoningEffortPolicy(body, maxEffort, mappings, overLimit, effortPolicyTarget{beforeRouting: true})
+}
+
+func applyReasoningEffortPolicy(body []byte, maxEffort string, mappings []ReasoningEffortMapping, overLimit string, target effortPolicyTarget) ([]byte, bool, error) {
 	maxRank, hasMax := reasoningEffortRank(maxEffort)
-	if len(body) == 0 || (!hasMax && len(mappings) == 0) {
+	if len(body) == 0 || (!hasMax && (target.persistentOnly || len(mappings) == 0)) {
+		return body, false, nil
+	}
+	requestModel := strings.TrimSpace(target.model)
+	if requestModel == "" {
+		requestModel = strings.TrimSpace(gjson.GetBytes(body, "model").String())
+	}
+	if target.persistentOnly && openai.GPT63ModelID(requestModel) == "" {
 		return body, false, nil
 	}
 	deny := hasMax && NormalizeMaxReasoningEffortOverLimit(overLimit) == ReasoningEffortOverLimitDeny
 	canonicalMax := NormalizeMaxReasoningEffort(maxEffort)
 
-	requestModel := strings.TrimSpace(gjson.GetBytes(body, "model").String())
+	// Codex pins the request effort for cache reuse. A surviving update
+	// supersedes that baseline; never remap prior history on replay.
 	if index, effort, present := lastOpenAIConfigurationEffort(body); present {
+		if target.beforeRouting && !isOpenAIGPT6Model(requestModel) && (strings.EqualFold(effort, "disabled") || effort == publicPersistentEffort) {
+			return body, false, nil
+		}
+		if target.persistentOnly && !isGPT63PersistentEffort(requestModel, effort) && effort != publicPersistentEffort {
+			return body, false, nil
+		}
 		return applyOpenAIConfigurationEffortPolicy(body, index, effort, requestModel, maxEffort, mappings, overLimit)
 	}
+
+	evaluateEffort := func(original string) (string, bool, error) {
+		effective := original
+		if !target.persistentOnly {
+			mappedVal, mapped := mapReasoningEffort(original, mappings, firstNonEmpty(target.alias, requestModel))
+			effective = mappedVal
+			if mapped && isReasoningEffortMappingDeny(effective) {
+				requested := normalizeReasoningEffortMappingSource(original)
+				if requested == "" {
+					requested = original
+				}
+				return "", false, &ReasoningEffortMappingDeniedError{Requested: requested}
+			}
+		}
+		if hasMax && strings.EqualFold(effective, "ultra") && openai.IsGPT63AstraModelSpelling(requestModel) {
+			// Apply the ceiling to the client preset's actual wire value.
+			effective, _ = normalizeGPT6ReasoningEffort(effective, requestModel)
+		}
+		if isGPT63PersistentEffort(requestModel, effective) {
+			if hasMax {
+				if deny {
+					return "", false, &ReasoningEffortOverLimitError{Requested: "disabled", Max: canonicalMax}
+				}
+				effective = canonicalMax
+			}
+		} else {
+			if currentRank, recognized := reasoningEffortRank(effective); recognized {
+				if !target.persistentOnly {
+					effective = NormalizeMaxReasoningEffort(effective)
+				}
+				if hasMax && currentRank > maxRank {
+					if deny {
+						return "", false, &ReasoningEffortOverLimitError{Requested: effective, Max: canonicalMax}
+					}
+					effective = canonicalMax
+				}
+			}
+		}
+		return effective, effective != original, nil
+	}
+
 	result := body
 	changed := false
 	for _, path := range []string{"reasoning.effort", "reasoning_effort", "output_config.effort"} {
@@ -544,38 +619,70 @@ func ApplyReasoningEffortPolicy(body []byte, maxEffort string, mappings []Reason
 			continue
 		}
 
-		effective, mapped := mapReasoningEffort(original, mappings, requestModel)
-		if mapped && isReasoningEffortMappingDeny(effective) {
-			requested := normalizeReasoningEffortMappingSource(original)
-			if requested == "" {
-				requested = original
-			}
-			return body, false, &ReasoningEffortMappingDeniedError{Requested: requested}
+		effective, mutated, err := evaluateEffort(original)
+		if err != nil {
+			return body, false, err
 		}
-		if currentRank, recognized := reasoningEffortRank(effective); recognized {
-			effective = NormalizeMaxReasoningEffort(effective)
-			if hasMax && currentRank > maxRank {
-				if deny {
-					return body, false, &ReasoningEffortOverLimitError{Requested: effective, Max: canonicalMax}
-				}
-				effective = canonicalMax
-			}
-		}
-		if effective == original {
+		if !mutated {
 			continue
 		}
 
 		updated, err := sjson.SetBytes(result, path, effective)
 		if err != nil {
-			continue
+			return body, false, err
 		}
 		result = updated
 		changed = true
 	}
+
+	// 公开 Responses API 用独立的持久推理配置，降档时不能同时保留该配置和固定档位。
+	if hasMax && openai.IsGPT63AstraModelSpelling(requestModel) && parseRawJSONView(result).Get(publicPersistentPath).IsObject() {
+		if deny {
+			return body, false, &ReasoningEffortOverLimitError{Requested: publicPersistentEffort, Max: canonicalMax}
+		}
+		return replacePublicPersistent(result, "", canonicalMax)
+	}
+
 	return result, changed, nil
+}
+
+// enforceOpenAIGPT63PersistentCeilingFromContext enforces the group's
+// max_reasoning_effort ceiling on GPT-6.3 Persistent mode ("disabled") once
+// upstreamModel is resolved (after channel/account model_mapping), without
+// re-applying ReasoningEffortMappings.
+func enforceOpenAIGPT63PersistentCeilingFromContext(ctx context.Context, account *Account, upstreamModel string, body []byte) ([]byte, bool, error) {
+	if account == nil || account.Platform != PlatformOpenAI {
+		return body, false, nil
+	}
+	maxEffort, overLimit := "", ""
+	if ctx != nil {
+		if policy, ok := ctx.Value(openAIReasoningEffortPolicyContextKey{}).(openAIReasoningEffortPolicy); ok {
+			maxEffort, overLimit = policy.maxEffort, policy.overLimit
+		} else if group, _ := ctx.Value(ctxkey.Group).(*Group); IsGroupContextValid(group) &&
+			(group.Platform == PlatformOpenAI || group.Platform == PlatformComposite || group.Platform == PlatformAnthropic) {
+			maxEffort, overLimit = group.MaxReasoningEffort, group.MaxReasoningEffortOverLimit
+		}
+	}
+	if strings.TrimSpace(maxEffort) == "" {
+		return body, false, nil
+	}
+	if !openai.IsGPT63AstraModelSpelling(upstreamModel) {
+		// A legacy target cannot compare an opaque update to a numeric cap.
+		if _, effort, present := lastOpenAIConfigurationEffort(body); present && (strings.EqualFold(effort, "disabled") || effort == publicPersistentEffort) {
+			return body, false, &ReasoningEffortMappingDeniedError{Requested: "persistent configuration_update on unsupported model"}
+		}
+		return body, false, nil
+	}
+	return applyReasoningEffortPolicy(body, maxEffort, nil, overLimit, effortPolicyTarget{model: upstreamModel, persistentOnly: true})
 }
 
 // ApplyOpenAIReasoningEffortPolicy is retained for OpenAI forwarding callers.
 func ApplyOpenAIReasoningEffortPolicy(body []byte, maxEffort string, mappings []ReasoningEffortMapping, overLimit string) ([]byte, bool, error) {
 	return ApplyReasoningEffortPolicy(body, maxEffort, mappings, overLimit)
+}
+
+// isGPT63PersistentEffort reports Codex CLI's wire value ("disabled") for
+// GPT-6.3 Persistent mode, which runs beyond fixed reasoning ceilings.
+func isGPT63PersistentEffort(model, effort string) bool {
+	return openai.GPT63ModelID(model) != "" && strings.EqualFold(strings.TrimSpace(effort), "disabled")
 }

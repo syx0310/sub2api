@@ -55,7 +55,11 @@ func configuredGPT6StandardModelDescriptor(modelID string) (configuredCodexModel
 			gpt6SolLunaCodexModels[modelID] = model
 		}
 	})
-	descriptor, ok := gpt6SolLunaCodexModels[canonicalizeOpenAIModelAliasSpelling(modelID)]
+	lookup := canonicalizeOpenAIModelAliasSpelling(modelID)
+	if base := openai.GPT63ModelID(lookup); base != "" {
+		lookup = base
+	}
+	descriptor, ok := gpt6SolLunaCodexModels[lookup]
 	return descriptor, ok
 }
 

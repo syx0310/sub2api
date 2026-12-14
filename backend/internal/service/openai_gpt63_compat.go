@@ -1,10 +1,15 @@
 package service
 
-import "github.com/tidwall/gjson"
+import (
+	"strings"
 
-func isOpenAIVideoHistoryItemType(typ string) bool {
+	"github.com/tidwall/gjson"
+)
+
+// Hosted clock and video calls are paired by opaque IDs, not function IDs.
+func isOpenAIOpaqueHistoryCall(typ string) bool {
 	switch typ {
-	case "video_read_call", "video_read_call_output", "video_metadata_call", "video_metadata_call_output":
+	case "clock_call", "clock_call_output", "video_read_call", "video_read_call_output", "video_metadata_call", "video_metadata_call_output":
 		return true
 	default:
 		return false
@@ -15,19 +20,29 @@ func isOpenAIVideoHistoryItemType(typ string) bool {
 // Media is never fetched/decoded here; the native forwarding path owns it.
 func hasGPT63ResponsesOnlyFeatures(body []byte) bool {
 	view := parseRawJSONView(body)
-	if persistent := view.Get("reasoning.experimental.persistent"); persistent.Exists() && persistent.Type != gjson.Null {
+	if persistent := view.Get(publicPersistentPath); persistent.Exists() && persistent.Type != gjson.Null {
 		return true
 	}
-	media := func(item gjson.Result) bool {
-		typ := item.Get("type").String()
-		switch typ {
-		case "input_audio", "input_video_reference":
+	for _, path := range []string{"reasoning.effort", "reasoning_effort"} {
+		if strings.EqualFold(strings.TrimSpace(view.Get(path).Str), "disabled") {
 			return true
 		}
-		return isOpenAIVideoHistoryItemType(typ)
+	}
+	if view.Get(`tools.#(type=="clock")`).Exists() {
+		return true
+	}
+	nativeItem := func(item gjson.Result) bool {
+		typ := item.Get("type").String()
+		switch typ {
+		case "configuration_update", "reasoning_deadline", "current_time_reminder", "input_audio", "input_video_reference":
+			return true
+		case "additional_tools":
+			return item.Get(`tools.#(type=="clock")`).Exists()
+		}
+		return isOpenAIOpaqueHistoryCall(typ)
 	}
 	checkItem := func(item gjson.Result) bool {
-		if media(item) {
+		if nativeItem(item) {
 			return true
 		}
 		found := false
@@ -37,7 +52,7 @@ func hasGPT63ResponsesOnlyFeatures(body []byte) bool {
 				continue
 			}
 			parts.ForEach(func(_, part gjson.Result) bool {
-				found = media(part)
+				found = nativeItem(part)
 				return !found
 			})
 			if found {

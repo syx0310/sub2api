@@ -1190,6 +1190,9 @@ func normalizeOpenAIResponsesImageOnlyModel(reqBody map[string]any) bool {
 
 func normalizeOpenAIModelForUpstream(account *Account, model string) string {
 	if account == nil || account.UsesOpenAICodexProtocol() {
+		if openai.GPT63ModelID(model) != "" {
+			return NormalizeOpenAICompatRequestedModel(model)
+		}
 		return normalizeCodexModel(model)
 	}
 	model = strings.TrimSpace(model)
@@ -1524,8 +1527,8 @@ func filterCodexInput(input []any, preserveReferences bool) []any {
 }
 
 func normalizeCodexFilterCallID(itemType, id string, preserve bool) string {
-	if isOpenAIVideoHistoryItemType(itemType) {
-		return id // Native video call IDs are opaque, not function-call IDs.
+	if isOpenAIOpaqueHistoryCall(itemType) {
+		return id
 	}
 	if preserve && len(id) <= codexCallIDMaxLength {
 		return id
@@ -1681,7 +1684,7 @@ func filterCodexInputWithOptions(input []any, opts codexInputFilterOptions) []an
 			copied = true
 		}
 
-		if isCodexToolCallItemType(typ) && !isOpenAIVideoHistoryItemType(typ) {
+		if isCodexToolCallItemType(typ) && !isOpenAIOpaqueHistoryCall(typ) {
 			if !isCodexExternalMessageOutputMap(m, typ) {
 				callID, ok := m["call_id"].(string)
 				if !ok || strings.TrimSpace(callID) == "" {
@@ -1772,7 +1775,7 @@ func isCodexExternalMessageOutputMap(item map[string]any, typ string) bool {
 }
 
 func isCodexToolCallItemType(typ string) bool {
-	if isOpenAIVideoHistoryItemType(typ) {
+	if isOpenAIOpaqueHistoryCall(typ) {
 		return true
 	}
 	switch typ {

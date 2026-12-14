@@ -13,7 +13,6 @@ import (
 	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 const openAIWSReasoningMaxEntries = 4096
@@ -155,24 +154,24 @@ func (s *openAIWSReasoningSession) prepare(body []byte, model string, hooks *Ope
 		var desired string
 		desired, err = applyOpenAIConfigurationEffortValue(parent.requested, model, maxEffort, mappings, overLimit, upstreamModels...)
 		if err == nil && desired != parent.policyEffort {
+			if desired == publicPersistentEffort {
+				// Never fabricate a public renewal or serialize it as an effort.
+				return body, nil, errOpenAIWSReasoningContinuation
+			}
 			next, err = appendOpenAIInheritedEffortUpdate(body, desired, parent.tailConfig)
+		}
+		if err == nil && parent.requested == publicPersistentEffort && desired != publicPersistentEffort && parseRawJSONView(next).Get(publicPersistentPath).IsObject() {
+			next, _, err = replacePublicPersistent(next, "", desired)
 		}
 		frame.value.policyEffort = desired
 	default:
 		if requested := CanonicalRequestedReasoningEffort(body, model); requested != nil {
 			frame.value.requested = *requested
 		}
-		policyBody := body
-		wireModel := gjson.GetBytes(body, "model").String()
-		if len(mappings) > 0 && wireModel != model {
-			policyBody, err = sjson.SetBytes(body, "model", model)
-		}
-		if err == nil {
-			next, _, err = ApplyReasoningEffortPolicy(policyBody, maxEffort, mappings, overLimit)
-		}
-		if err == nil && len(mappings) > 0 && wireModel != model {
-			next, err = sjson.SetBytes(next, "model", wireModel)
-		}
+		// Keep mapping rules scoped to the caller's alias, but interpret
+		// Persistent only after channel, session and account resolution.
+		target := effortPolicyTarget{alias: model, model: firstNonEmpty(firstNonEmpty(upstreamModels...), model)}
+		next, _, err = applyReasoningEffortPolicy(body, maxEffort, mappings, overLimit, target)
 		frame.value.policyEffort = explicitRequestedReasoningEffortFromBody(next)
 	}
 	if err != nil {

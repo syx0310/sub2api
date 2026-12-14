@@ -43,7 +43,7 @@ func TestExtractOpenAIReasoningEffortFromBodyModelCandidates(t *testing.T) {
 			want:       "max",
 		},
 		{
-			name:       "显式 max 非支持模型降级为 xhigh",
+			name:       "显式 max 映射到旧模型仍折叠为 xhigh",
 			body:       bodyWithMax,
 			candidates: []string{"gpt-5.4", "sol"},
 			want:       "xhigh",
